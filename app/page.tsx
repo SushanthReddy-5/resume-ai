@@ -1,5 +1,4 @@
-```tsx
-"use client";
+﻿"use client";
 
 import React, {
   ChangeEvent,
@@ -44,7 +43,7 @@ function SkillChip({
           : "border-emerald-200 bg-emerald-50 text-emerald-700"
       }`}
     >
-      {missing ? "+" : "✓"} {children}
+      {missing ? "+" : "âœ“"} {children}
     </span>
   );
 }
@@ -158,7 +157,7 @@ function ResumeContent({ resume }: { resume: string }) {
             );
           }
 
-          const bullet = line.startsWith("•") || line.startsWith("-");
+          const bullet = line.startsWith("â€¢") || line.startsWith("-");
 
           return (
             <p key={index} className={bullet ? "pl-3" : ""}>
@@ -453,7 +452,7 @@ export default function Home() {
         amount: order.amount,
         currency: order.currency,
         name: "ResumeAI",
-        description: "Single Application - ₹199",
+        description: "Single Application - â‚¹199",
         order_id: order.order_id,
 
         prefill: {
@@ -606,7 +605,7 @@ export default function Home() {
         key: subscriptionData.key_id,
         subscription_id: subscriptionData.subscription_id,
         name: "ResumeAI",
-        description: "Job Hunter - ₹599/month",
+        description: "Job Hunter - â‚¹599/month",
 
         prefill: {
           email: userEmail,
@@ -787,7 +786,7 @@ export default function Home() {
             href="#analyzer"
             className="mt-8 inline-flex rounded-xl bg-blue-600 px-6 py-3.5 font-bold text-white shadow-lg shadow-blue-600/20 transition hover:bg-blue-700"
           >
-            Analyze My Resume →
+            Analyze My Resume â†’
           </a>
         </div>
       </section>
@@ -799,7 +798,7 @@ export default function Home() {
           <div className="rounded-2xl border border-slate-200 bg-white p-7 shadow-sm">
             <div className="mb-5 flex items-start gap-4">
               <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-blue-50 text-xl">
-                📄
+                ðŸ“„
               </div>
 
               <div>
@@ -823,13 +822,13 @@ export default function Home() {
               {resumeFile ? (
                 <div>
                   <p className="font-semibold text-slate-900">
-                    📄 {resumeFile.name}
+                    ðŸ“„ {resumeFile.name}
                   </p>
                   <p className="mt-1 text-xs text-slate-500">
                     {resumeFile.type || "Resume file"}
                   </p>
                   <p className="mt-3 text-sm font-semibold text-emerald-600">
-                    ✓ Resume ready for analysis
+                    âœ“ Resume ready for analysis
                   </p>
                 </div>
               ) : (
@@ -849,7 +848,7 @@ export default function Home() {
           <div className="rounded-2xl border border-slate-200 bg-white p-7 shadow-sm">
             <div className="mb-5 flex items-start gap-4">
               <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-amber-50 text-xl">
-                💼
+                ðŸ’¼
               </div>
 
               <div>
@@ -1054,7 +1053,7 @@ export default function Home() {
                       key={item}
                       className="rounded-xl bg-white/80 p-3 text-sm font-medium text-slate-700"
                     >
-                      ✓ {item}
+                      âœ“ {item}
                     </div>
                   ))}
                 </div>
@@ -1066,7 +1065,7 @@ export default function Home() {
                     </p>
                     <div className="mt-1 flex items-baseline gap-2">
                       <span className="text-4xl font-extrabold text-slate-950">
-                        ₹199
+                        â‚¹199
                       </span>
                       <span className="text-sm text-slate-500">
                         one application
@@ -1086,15 +1085,15 @@ export default function Home() {
                     {applicationAccessLoading
                       ? "Checking access..."
                       : hasApplicationAccess
-                        ? "Application Unlocked ✓"
+                        ? "Application Unlocked âœ“"
                         : paymentLoading
                           ? "Processing..."
-                          : "Unlock Full Application →"}
+                          : "Unlock Full Application â†’"}
                   </button>
                 </div>
 
                 <p className="mt-4 text-center text-xs text-slate-400">
-                  Secure payment • Verified payment confirmation
+                  Secure payment â€¢ Verified payment confirmation
                 </p>
               </div>
             </div>
@@ -1176,19 +1175,19 @@ export default function Home() {
             <div className="rounded-2xl border border-slate-200 bg-white p-7 shadow-sm">
               <p className="text-sm font-bold text-slate-500">FREE</p>
               <div className="mt-3 text-4xl font-extrabold text-slate-950">
-                ₹0
+                â‚¹0
               </div>
               <p className="mt-2 text-sm text-slate-500">
                 Start analyzing your applications.
               </p>
 
               <div className="mt-7 space-y-3 text-sm text-slate-700">
-                <p>✓ Resume analysis</p>
-                <p>✓ ATS job match</p>
-                <p>✓ Matching skills</p>
-                <p>✓ Missing skills</p>
-                <p>✓ ATS keywords</p>
-                <p>✓ Tailored resume preview</p>
+                <p>âœ“ Resume analysis</p>
+                <p>âœ“ ATS job match</p>
+                <p>âœ“ Matching skills</p>
+                <p>âœ“ Missing skills</p>
+                <p>âœ“ ATS keywords</p>
+                <p>âœ“ Tailored resume preview</p>
               </div>
 
               <a
@@ -1209,20 +1208,20 @@ export default function Home() {
                 SINGLE APPLICATION
               </p>
               <div className="mt-3 text-4xl font-extrabold text-slate-950">
-                ₹199
+                â‚¹199
               </div>
               <p className="mt-2 text-sm text-slate-500">
                 One complete application package.
               </p>
 
               <div className="mt-7 space-y-3 text-sm text-slate-700">
-                <p>✓ Everything in Free</p>
-                <p>✓ Fully tailored resume</p>
-                <p>✓ PDF/DOCX download</p>
-                <p>✓ Personalized cover letter</p>
-                <p>✓ Recruiter message</p>
-                <p>✓ Interview preparation</p>
-                <p>✓ Job-specific improvements</p>
+                <p>âœ“ Everything in Free</p>
+                <p>âœ“ Fully tailored resume</p>
+                <p>âœ“ PDF/DOCX download</p>
+                <p>âœ“ Personalized cover letter</p>
+                <p>âœ“ Recruiter message</p>
+                <p>âœ“ Interview preparation</p>
+                <p>âœ“ Job-specific improvements</p>
               </div>
 
               <button
@@ -1237,10 +1236,10 @@ export default function Home() {
                 {applicationAccessLoading
                   ? "Checking access..."
                   : hasApplicationAccess
-                    ? "Application Unlocked ✓"
+                    ? "Application Unlocked âœ“"
                     : paymentLoading
                       ? "Processing..."
-                      : "Get Application →"}
+                      : "Get Application â†’"}
               </button>
             </div>
 
@@ -1251,7 +1250,7 @@ export default function Home() {
               </p>
 
               <div className="mt-3 flex items-baseline gap-2">
-                <span className="text-4xl font-extrabold">₹599</span>
+                <span className="text-4xl font-extrabold">â‚¹599</span>
                 <span className="text-sm text-slate-400">/month</span>
               </div>
 
@@ -1260,15 +1259,15 @@ export default function Home() {
               </p>
 
               <div className="mt-7 space-y-3 text-sm text-slate-200">
-                <p>✓ Find relevant jobs</p>
-                <p>✓ Personalized job recommendations</p>
-                <p>✓ AI job-fit analysis</p>
-                <p>✓ Multiple tailored applications</p>
-                <p>✓ Cover letters</p>
-                <p>✓ Recruiter messages</p>
-                <p>✓ Interview preparation</p>
-                <p>✓ Application tracking</p>
-                <p>✓ Skill-gap analysis</p>
+                <p>âœ“ Find relevant jobs</p>
+                <p>âœ“ Personalized job recommendations</p>
+                <p>âœ“ AI job-fit analysis</p>
+                <p>âœ“ Multiple tailored applications</p>
+                <p>âœ“ Cover letters</p>
+                <p>âœ“ Recruiter messages</p>
+                <p>âœ“ Interview preparation</p>
+                <p>âœ“ Application tracking</p>
+                <p>âœ“ Skill-gap analysis</p>
               </div>
 
               <button
@@ -1283,10 +1282,10 @@ export default function Home() {
                 {jobHunterAccessLoading
                   ? "Checking access..."
                   : jobHunterAccess
-                    ? "Job Hunter Activated ✓"
+                    ? "Job Hunter Activated âœ“"
                     : subscriptionLoading
                       ? "Processing..."
-                      : "Start Job Hunter →"}
+                      : "Start Job Hunter â†’"}
               </button>
 
               {jobHunterAccess && (
@@ -1304,11 +1303,10 @@ export default function Home() {
         <div className="mx-auto max-w-7xl px-6 py-8 text-center">
           <p className="font-extrabold text-slate-950">ResumeAI</p>
           <p className="mt-2 text-sm text-slate-500">
-            © 2026 ResumeAI. AI-powered job applications.
+            Â© 2026 ResumeAI. AI-powered job applications.
           </p>
         </div>
       </footer>
     </main>
   );
 }
-```
