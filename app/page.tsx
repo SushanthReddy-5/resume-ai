@@ -1,3 +1,4 @@
+```tsx
 "use client";
 
 import React, {
@@ -6,7 +7,6 @@ import React, {
   useEffect,
   useState,
 } from "react";
-import Script from "next/script";
 import { createClient } from "../utils/supabase/client";
 
 type AnalysisResult = {
@@ -133,7 +133,6 @@ function ResumeContent({ resume }: { resume: string }) {
         <h3 className="text-2xl font-extrabold tracking-tight text-slate-950">
           {candidateName.toUpperCase()}
         </h3>
-
         <p className="mt-1 text-sm font-medium text-slate-600">
           {candidateTitle}
         </p>
@@ -172,6 +171,45 @@ function ResumeContent({ resume }: { resume: string }) {
   );
 }
 
+async function loadRazorpay(): Promise<boolean> {
+  if (typeof window === "undefined") return false;
+
+  if ((window as any).Razorpay) return true;
+
+  const existingScript = document.querySelector(
+    'script[src="https://checkout.razorpay.com/v1/checkout.js"]'
+  ) as HTMLScriptElement | null;
+
+  if (existingScript) {
+    return new Promise<boolean>((resolve) => {
+      if ((window as any).Razorpay) {
+        resolve(true);
+        return;
+      }
+
+      existingScript.addEventListener("load", () => resolve(true), {
+        once: true,
+      });
+
+      existingScript.addEventListener("error", () => resolve(false), {
+        once: true,
+      });
+    });
+  }
+
+  return new Promise<boolean>((resolve) => {
+    const script = document.createElement("script");
+
+    script.src = "https://checkout.razorpay.com/v1/checkout.js";
+    script.async = true;
+
+    script.onload = () => resolve(Boolean((window as any).Razorpay));
+    script.onerror = () => resolve(false);
+
+    document.body.appendChild(script);
+  });
+}
+
 export default function Home() {
   const [resumeFile, setResumeFile] = useState<File | null>(null);
   const [jobDescription, setJobDescription] = useState("");
@@ -181,14 +219,18 @@ export default function Home() {
 
   const [userEmail, setUserEmail] = useState<string | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
+
   const [paymentLoading, setPaymentLoading] = useState(false);
   const [subscriptionLoading, setSubscriptionLoading] = useState(false);
 
-  // APPLICATION ACCESS
   const [hasApplicationAccess, setHasApplicationAccess] = useState(false);
-  const [accessLoading, setAccessLoading] = useState(true);
+  const [applicationAccessLoading, setApplicationAccessLoading] =
+    useState(true);
 
-  // CHECK APPLICATION PURCHASE STATUS
+  const [jobHunterAccess, setJobHunterAccess] = useState(false);
+  const [jobHunterAccessLoading, setJobHunterAccessLoading] =
+    useState(true);
+
   async function refreshApplicationAccess(): Promise<boolean> {
     try {
       const response = await fetch("/api/payment/status", {
@@ -196,33 +238,78 @@ export default function Home() {
         cache: "no-store",
       });
 
-      const data = await response.json();
+      if (!response.ok) {
+        setHasApplicationAccess(false);
+        return false;
+      }
 
-      const unlocked = response.ok && data.hasAccess === true;
+      const data = await response.json();
+      const unlocked = data.hasAccess === true;
 
       setHasApplicationAccess(unlocked);
-
       return unlocked;
     } catch (error) {
-      console.error("Application access check failed:", error);
-
+      console.error("APPLICATION ACCESS CHECK ERROR:", error);
       setHasApplicationAccess(false);
-
       return false;
     } finally {
-      setAccessLoading(false);
+      setApplicationAccessLoading(false);
     }
   }
 
-  // AUTHENTICATION
+  async function refreshJobHunterAccess(): Promise<boolean> {
+    try {
+      const response = await fetch("/api/subscription/status", {
+        method: "GET",
+        cache: "no-store",
+      });
+
+      if (!response.ok) {
+        setJobHunterAccess(false);
+        return false;
+      }
+
+      const data = await response.json();
+      const active = data.hasAccess === true;
+
+      setJobHunterAccess(active);
+      return active;
+    } catch (error) {
+      console.error("JOB HUNTER ACCESS CHECK ERROR:", error);
+      setJobHunterAccess(false);
+      return false;
+    } finally {
+      setJobHunterAccessLoading(false);
+    }
+  }
+
   useEffect(() => {
     async function getUser() {
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
+      try {
+        const {
+          data: { user },
+        } = await supabase.auth.getUser();
 
-      setUserEmail(user?.email ?? null);
-      setAuthLoading(false);
+        setUserEmail(user?.email ?? null);
+
+        if (user) {
+          await Promise.all([
+            refreshApplicationAccess(),
+            refreshJobHunterAccess(),
+          ]);
+        } else {
+          setHasApplicationAccess(false);
+          setJobHunterAccess(false);
+          setApplicationAccessLoading(false);
+          setJobHunterAccessLoading(false);
+        }
+      } catch (error) {
+        console.error("USER AUTHENTICATION ERROR:", error);
+        setApplicationAccessLoading(false);
+        setJobHunterAccessLoading(false);
+      } finally {
+        setAuthLoading(false);
+      }
     }
 
     getUser();
@@ -230,45 +317,45 @@ export default function Home() {
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((_event, session) => {
-      setUserEmail(session?.user?.email ?? null);
+      const user = session?.user;
+
+      setUserEmail(user?.email ?? null);
+
+      if (!user) {
+        setHasApplicationAccess(false);
+        setJobHunterAccess(false);
+        setApplicationAccessLoading(false);
+        setJobHunterAccessLoading(false);
+      } else {
+        setApplicationAccessLoading(true);
+        setJobHunterAccessLoading(true);
+
+        refreshApplicationAccess();
+        refreshJobHunterAccess();
+      }
+
       setAuthLoading(false);
     });
 
     return () => subscription.unsubscribe();
   }, []);
 
-  // AUTOMATICALLY CHECK PURCHASE STATUS
-  useEffect(() => {
-    if (authLoading) return;
-
-    if (!userEmail) {
-      setHasApplicationAccess(false);
-      setAccessLoading(false);
-      return;
-    }
-
-    setAccessLoading(true);
-
-    refreshApplicationAccess();
-  }, [userEmail, authLoading]);
-
   async function handleLogout() {
     await supabase.auth.signOut();
 
     setUserEmail(null);
     setHasApplicationAccess(false);
+    setJobHunterAccess(false);
 
     window.location.href = "/";
   }
 
   function handleFileChange(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0] || null;
-
     setResumeFile(file);
     setError("");
   }
 
-  // RESUME ANALYSIS
   async function analyzeResume() {
     if (!resumeFile) {
       setError("Please upload your resume first.");
@@ -311,37 +398,42 @@ export default function Home() {
     }
   }
 
-  // SINGLE APPLICATION PAYMENT
   async function unlockApplication() {
-    if (paymentLoading || accessLoading || hasApplicationAccess) return;
+    if (
+      paymentLoading ||
+      applicationAccessLoading ||
+      hasApplicationAccess
+    ) {
+      return;
+    }
+
+    if (!userEmail) {
+      alert("Please log in before making a payment.");
+      window.location.href = "/login";
+      return;
+    }
 
     try {
-      if (!userEmail) {
-        alert("Please log in before making a payment.");
-        window.location.href = "/login";
-        return;
-      }
-
       setPaymentLoading(true);
 
-      // CHECK EXISTING PURCHASE
       const alreadyUnlocked = await refreshApplicationAccess();
 
       if (alreadyUnlocked) {
         alert("Your Single Application package is already unlocked!");
-        setPaymentLoading(false);
         return;
       }
 
-      if (!(window as any).Razorpay) {
-        throw new Error(
-          "Razorpay is still loading. Please refresh and try again."
-        );
+      const loaded = await loadRazorpay();
+
+      if (!loaded) {
+        throw new Error("Unable to load Razorpay checkout.");
       }
 
-      // CREATE ORDER
       const response = await fetch("/api/payment/create-order", {
         method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
       });
 
       const order = await response.json();
@@ -352,18 +444,17 @@ export default function Home() {
         );
       }
 
-      if (!order.id || !order.key_id) {
-        throw new Error("Invalid payment order returned by server.");
+      if (!order.order_id || !order.key_id) {
+        throw new Error("Invalid payment order received from server.");
       }
 
-      // RAZORPAY CHECKOUT
       const options = {
         key: order.key_id,
         amount: order.amount,
         currency: order.currency,
         name: "ResumeAI",
-        description: "Single Application Package",
-        order_id: order.id,
+        description: "Single Application - ₹199",
+        order_id: order.order_id,
 
         prefill: {
           email: userEmail,
@@ -373,19 +464,20 @@ export default function Home() {
           color: "#2563eb",
         },
 
-        // VERIFY PAYMENT ON SERVER
-        handler: async function (payment: any) {
+        modal: {
+          ondismiss: () => {
+            setPaymentLoading(false);
+          },
+        },
+
+        handler: async (payment: any) => {
           try {
-            const verifyResponse = await fetch("/api/payment/verify", {
+            const verifyResponse = await fetch("/api/payment", {
               method: "POST",
               headers: {
                 "Content-Type": "application/json",
               },
-              body: JSON.stringify({
-                razorpay_order_id: payment.razorpay_order_id,
-                razorpay_payment_id: payment.razorpay_payment_id,
-                razorpay_signature: payment.razorpay_signature,
-              }),
+              body: JSON.stringify(payment),
             });
 
             const verification = await verifyResponse.json();
@@ -396,7 +488,6 @@ export default function Home() {
               );
             }
 
-            // CHECK SUPABASE ACCESS AFTER VERIFICATION
             const unlocked = await refreshApplicationAccess();
 
             if (!unlocked) {
@@ -410,53 +501,41 @@ export default function Home() {
             );
           } catch (verificationError) {
             console.error(
-              "Payment verification error:",
+              "PAYMENT VERIFICATION ERROR:",
               verificationError
             );
 
             alert(
               verificationError instanceof Error
                 ? verificationError.message
-                : "Payment verification failed. Contact support."
+                : "Payment verification failed. Please contact support."
             );
           } finally {
             setPaymentLoading(false);
-
-            // RESTORE PAGE SCROLL
             document.body.style.overflow = "";
             document.documentElement.style.overflow = "";
           }
         },
-
-        modal: {
-          ondismiss: function () {
-            setPaymentLoading(false);
-
-            document.body.style.overflow = "";
-            document.documentElement.style.overflow = "";
-          },
-        },
       };
 
-      const razorpay = new (window as any).Razorpay(options);
+      const checkout = new (window as any).Razorpay(options);
 
-      razorpay.on("payment.failed", function (paymentError: any) {
-        console.error("Razorpay payment failed:", paymentError);
-
-        setPaymentLoading(false);
-
-        document.body.style.overflow = "";
-        document.documentElement.style.overflow = "";
+      checkout.on("payment.failed", (paymentError: any) => {
+        console.error("RAZORPAY PAYMENT FAILED:", paymentError);
 
         alert(
           paymentError?.error?.description ||
             "Payment failed. Please try again."
         );
+
+        setPaymentLoading(false);
+        document.body.style.overflow = "";
+        document.documentElement.style.overflow = "";
       });
 
-      razorpay.open();
+      checkout.open();
     } catch (error) {
-      console.error("Payment error:", error);
+      console.error("PAYMENT INITIALIZATION ERROR:", error);
 
       alert(
         error instanceof Error
@@ -465,52 +544,67 @@ export default function Home() {
       );
 
       setPaymentLoading(false);
-
       document.body.style.overflow = "";
       document.documentElement.style.overflow = "";
     }
   }
 
-  // JOB HUNTER SUBSCRIPTION
   async function startJobHunter() {
     if (subscriptionLoading) return;
 
+    if (!userEmail) {
+      alert("Please log in before subscribing to Job Hunter.");
+      window.location.href = "/login";
+      return;
+    }
+
+    if (jobHunterAccess) {
+      alert("Your Job Hunter subscription is already activated.");
+      return;
+    }
+
     try {
-      if (!userEmail) {
-        alert("Please log in first.");
-        window.location.href = "/login";
+      setSubscriptionLoading(true);
+
+      const alreadyActive = await refreshJobHunterAccess();
+
+      if (alreadyActive) {
+        alert("Your Job Hunter subscription is already active.");
         return;
       }
 
-      setSubscriptionLoading(true);
+      const loaded = await loadRazorpay();
 
-      if (!(window as any).Razorpay) {
-        throw new Error(
-          "Razorpay is still loading. Please refresh and try again."
-        );
+      if (!loaded) {
+        throw new Error("Unable to load Razorpay checkout.");
       }
 
       const response = await fetch("/api/subscription/create", {
         method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
       });
 
-      const data = await response.json();
+      const subscriptionData = await response.json();
 
       if (!response.ok) {
         throw new Error(
-          data.error || "Unable to create subscription."
+          subscriptionData.error ||
+            "Unable to create Job Hunter subscription."
         );
       }
 
-      if (!data.subscription_id || !data.key_id) {
-        throw new Error(
-          "Subscription details were not returned by the server."
-        );
+      if (
+        !subscriptionData.subscription_id ||
+        !subscriptionData.key_id
+      ) {
+        throw new Error("Invalid subscription details received.");
       }
 
       const options = {
-        key: data.key_id,
-        subscription_id: data.subscription_id,
+        key: subscriptionData.key_id,
+        subscription_id: subscriptionData.subscription_id,
         name: "ResumeAI",
         description: "Job Hunter - ₹599/month",
 
@@ -522,45 +616,87 @@ export default function Home() {
           color: "#2563eb",
         },
 
-        handler: function (paymentResponse: any) {
-          console.log(
-            "Job Hunter authorization response:",
-            paymentResponse
-          );
-
-          alert(
-            "Razorpay received your subscription authorization. Job Hunter access is not activated yet because subscription server-side verification must be completed."
-          );
-
-          setSubscriptionLoading(false);
-        },
-
         modal: {
-          ondismiss: function () {
+          ondismiss: () => {
             setSubscriptionLoading(false);
           },
         },
+
+        handler: async (payment: any) => {
+          try {
+            const verifyResponse = await fetch(
+              "/api/subscription/verify",
+              {
+                method: "POST",
+                headers: {
+                  "Content-Type": "application/json",
+                },
+                body: JSON.stringify({
+                  razorpay_payment_id: payment.razorpay_payment_id,
+                  razorpay_subscription_id:
+                    payment.razorpay_subscription_id ||
+                    subscriptionData.subscription_id,
+                  razorpay_signature: payment.razorpay_signature,
+                }),
+              }
+            );
+
+            const verification = await verifyResponse.json();
+
+            if (!verifyResponse.ok) {
+              throw new Error(
+                verification.error ||
+                  "Job Hunter subscription verification failed."
+              );
+            }
+
+            const activated = await refreshJobHunterAccess();
+
+            if (!activated) {
+              throw new Error(
+                "Subscription was verified, but Job Hunter access is not showing yet. Please refresh or contact support."
+              );
+            }
+
+            alert(
+              "Job Hunter subscription verified successfully!"
+            );
+          } catch (verificationError) {
+            console.error(
+              "JOB HUNTER VERIFICATION ERROR:",
+              verificationError
+            );
+
+            alert(
+              verificationError instanceof Error
+                ? verificationError.message
+                : "Subscription verification failed."
+            );
+          } finally {
+            setSubscriptionLoading(false);
+          }
+        },
       };
 
-      const razorpay = new (window as any).Razorpay(options);
+      const checkout = new (window as any).Razorpay(options);
 
-      razorpay.on("payment.failed", function (paymentError: any) {
+      checkout.on("payment.failed", (paymentError: any) => {
         console.error(
-          "Subscription payment failed:",
+          "JOB HUNTER PAYMENT FAILED:",
           paymentError
         );
 
-        setSubscriptionLoading(false);
-
         alert(
           paymentError?.error?.description ||
-            "Subscription payment failed. Please try again."
+            "Job Hunter payment could not be completed."
         );
+
+        setSubscriptionLoading(false);
       });
 
-      razorpay.open();
+      checkout.open();
     } catch (error) {
-      console.error("Job Hunter subscription error:", error);
+      console.error("JOB HUNTER INITIALIZATION ERROR:", error);
 
       alert(
         error instanceof Error
@@ -573,635 +709,606 @@ export default function Home() {
   }
 
   return (
-    <>
-      <Script
-        src="https://checkout.razorpay.com/v1/checkout.js"
-        strategy="afterInteractive"
-      />
+    <main className="min-h-screen bg-slate-50 text-slate-900">
+      {/* NAVBAR */}
+      <nav className="sticky top-0 z-50 border-b border-slate-200 bg-white/95 backdrop-blur">
+        <div className="mx-auto flex max-w-7xl items-center justify-between px-6 py-4">
+          <a
+            href="#top"
+            className="text-xl font-extrabold tracking-tight text-slate-950"
+          >
+            ResumeAI
+          </a>
 
-      <main className="min-h-screen bg-slate-50 text-slate-900">
-        {/* NAVBAR */}
-        <nav className="sticky top-0 z-50 border-b border-slate-200 bg-white/95 backdrop-blur">
-          <div className="mx-auto flex max-w-7xl items-center justify-between px-6 py-4">
-            <a
-              href="#top"
-              className="text-xl font-extrabold tracking-tight text-slate-950"
-            >
-              ResumeAI
+          <div className="hidden items-center gap-8 text-sm font-medium md:flex">
+            <a href="#how-it-works" className="hover:text-blue-600">
+              How it works
             </a>
-
-            <div className="hidden items-center gap-8 text-sm font-medium md:flex">
-              <a href="#how-it-works" className="hover:text-blue-600">
-                How it works
-              </a>
-
-              <a href="#pricing" className="hover:text-blue-600">
-                Pricing
-              </a>
-            </div>
-
-            <div className="flex items-center gap-3">
-              {!authLoading && userEmail ? (
-                <>
-                  <span className="hidden max-w-[220px] truncate text-sm font-medium text-slate-600 sm:block">
-                    {userEmail}
-                  </span>
-
-                  <button
-                    onClick={handleLogout}
-                    className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-800 transition hover:bg-slate-100"
-                  >
-                    Logout
-                  </button>
-                </>
-              ) : (
-                <>
-                  <a
-                    href="/login"
-                    className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-800 transition hover:bg-slate-100"
-                  >
-                    Login
-                  </a>
-
-                  <a
-                    href="#analyzer"
-                    className="rounded-lg bg-slate-950 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-800"
-                  >
-                    Try Free
-                  </a>
-                </>
-              )}
-            </div>
-          </div>
-        </nav>
-
-        {/* HERO */}
-        <section id="top" className="border-b border-slate-200 bg-white">
-          <div className="mx-auto max-w-7xl px-6 py-20 text-center">
-            <p className="mb-4 text-sm font-bold tracking-[0.2em] text-blue-600">
-              AI-POWERED JOB APPLICATION ASSISTANT
-            </p>
-
-            <h1 className="mx-auto max-w-4xl text-4xl font-extrabold tracking-tight text-slate-950 md:text-6xl">
-              Turn your resume into{" "}
-              <span className="text-blue-600">
-                a job-ready application
-              </span>
-            </h1>
-
-            <p className="mx-auto mt-6 max-w-2xl text-lg leading-8 text-slate-600">
-              Upload your resume, paste a job description, and get an
-              AI-powered match analysis with a tailored resume preview.
-            </p>
-
-            <a
-              href="#analyzer"
-              className="mt-8 inline-flex rounded-xl bg-blue-600 px-6 py-3.5 font-bold text-white shadow-lg shadow-blue-600/20 transition hover:bg-blue-700"
-            >
-              Analyze My Resume →
+            <a href="#pricing" className="hover:text-blue-600">
+              Pricing
             </a>
           </div>
-        </section>
 
-        {/* ANALYZER */}
-        <section id="analyzer" className="mx-auto max-w-7xl px-6 py-16">
-          <div className="grid gap-8 lg:grid-cols-2">
-            {/* RESUME */}
-            <div className="rounded-2xl border border-slate-200 bg-white p-7 shadow-sm">
-              <div className="mb-5 flex items-start gap-4">
-                <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-blue-50 text-xl">
-                  📄
-                </div>
+          <div className="flex items-center gap-3">
+            {!authLoading && userEmail ? (
+              <>
+                <span className="hidden max-w-[220px] truncate text-sm font-medium text-slate-600 sm:block">
+                  {userEmail}
+                </span>
 
-                <div>
-                  <p className="font-bold text-slate-950">
-                    1. Upload your resume
-                  </p>
+                <button
+                  onClick={handleLogout}
+                  className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-800 transition hover:bg-slate-100"
+                >
+                  Logout
+                </button>
+              </>
+            ) : (
+              <>
+                <a
+                  href="/login"
+                  className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-800 transition hover:bg-slate-100"
+                >
+                  Login
+                </a>
 
-                  <p className="mt-1 text-sm text-slate-500">
-                    PDF, DOCX or text resume
-                  </p>
-                </div>
+                <a
+                  href="#analyzer"
+                  className="rounded-lg bg-slate-950 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-800"
+                >
+                  Try Free
+                </a>
+              </>
+            )}
+          </div>
+        </div>
+      </nav>
+
+      {/* HERO */}
+      <section id="top" className="border-b border-slate-200 bg-white">
+        <div className="mx-auto max-w-7xl px-6 py-20 text-center">
+          <p className="mb-4 text-sm font-bold tracking-[0.2em] text-blue-600">
+            AI-POWERED JOB APPLICATION ASSISTANT
+          </p>
+
+          <h1 className="mx-auto max-w-4xl text-4xl font-extrabold tracking-tight text-slate-950 md:text-6xl">
+            Turn your resume into{" "}
+            <span className="text-blue-600">
+              a job-ready application
+            </span>
+          </h1>
+
+          <p className="mx-auto mt-6 max-w-2xl text-lg leading-8 text-slate-600">
+            Upload your resume, paste a job description, and get an
+            AI-powered match analysis with a tailored resume preview.
+          </p>
+
+          <a
+            href="#analyzer"
+            className="mt-8 inline-flex rounded-xl bg-blue-600 px-6 py-3.5 font-bold text-white shadow-lg shadow-blue-600/20 transition hover:bg-blue-700"
+          >
+            Analyze My Resume →
+          </a>
+        </div>
+      </section>
+
+      {/* ANALYZER */}
+      <section id="analyzer" className="mx-auto max-w-7xl px-6 py-16">
+        <div className="grid gap-8 lg:grid-cols-2">
+          {/* RESUME UPLOAD */}
+          <div className="rounded-2xl border border-slate-200 bg-white p-7 shadow-sm">
+            <div className="mb-5 flex items-start gap-4">
+              <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-blue-50 text-xl">
+                📄
               </div>
 
-              <label className="block cursor-pointer rounded-xl border-2 border-dashed border-slate-300 p-7 text-center transition hover:border-blue-400 hover:bg-blue-50/30">
-                <input
-                  type="file"
-                  accept=".pdf,.docx,.txt"
-                  onChange={handleFileChange}
-                  className="hidden"
-                />
-
-                {resumeFile ? (
-                  <div>
-                    <p className="font-semibold text-slate-900">
-                      📄 {resumeFile.name}
-                    </p>
-
-                    <p className="mt-1 text-xs text-slate-500">
-                      {resumeFile.type || "Resume file"}
-                    </p>
-
-                    <p className="mt-3 text-sm font-semibold text-emerald-600">
-                      ✓ Resume ready for analysis
-                    </p>
-                  </div>
-                ) : (
-                  <>
-                    <p className="font-semibold text-slate-800">
-                      Click to upload resume
-                    </p>
-
-                    <p className="mt-2 text-sm text-slate-500">
-                      PDF, DOCX or TXT
-                    </p>
-                  </>
-                )}
-              </label>
+              <div>
+                <p className="font-bold text-slate-950">
+                  1. Upload your resume
+                </p>
+                <p className="mt-1 text-sm text-slate-500">
+                  PDF, DOCX or text resume
+                </p>
+              </div>
             </div>
 
-            {/* JOB DESCRIPTION */}
-            <div className="rounded-2xl border border-slate-200 bg-white p-7 shadow-sm">
-              <div className="mb-5 flex items-start gap-4">
-                <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-amber-50 text-xl">
-                  💼
-                </div>
-
-                <div>
-                  <p className="font-bold text-slate-950">
-                    2. Add the job description
-                  </p>
-
-                  <p className="mt-1 text-sm text-slate-500">
-                    Paste the complete job description
-                  </p>
-                </div>
-              </div>
-
-              <textarea
-                value={jobDescription}
-                onChange={(e) => setJobDescription(e.target.value)}
-                placeholder="Paste the job description here..."
-                className="h-52 w-full resize-none rounded-xl border border-slate-300 p-4 text-sm outline-none transition focus:border-blue-500 focus:ring-4 focus:ring-blue-100"
+            <label className="block cursor-pointer rounded-xl border-2 border-dashed border-slate-300 p-7 text-center transition hover:border-blue-400 hover:bg-blue-50/30">
+              <input
+                type="file"
+                accept=".pdf,.docx,.txt"
+                onChange={handleFileChange}
+                className="hidden"
               />
 
-              <div className="mt-2 text-right text-xs text-slate-400">
-                {jobDescription.length} characters
-              </div>
-            </div>
+              {resumeFile ? (
+                <div>
+                  <p className="font-semibold text-slate-900">
+                    📄 {resumeFile.name}
+                  </p>
+                  <p className="mt-1 text-xs text-slate-500">
+                    {resumeFile.type || "Resume file"}
+                  </p>
+                  <p className="mt-3 text-sm font-semibold text-emerald-600">
+                    ✓ Resume ready for analysis
+                  </p>
+                </div>
+              ) : (
+                <>
+                  <p className="font-semibold text-slate-800">
+                    Click to upload resume
+                  </p>
+                  <p className="mt-2 text-sm text-slate-500">
+                    PDF, DOCX or TXT
+                  </p>
+                </>
+              )}
+            </label>
           </div>
 
-          {error && (
-            <div className="mt-6 rounded-xl border border-red-200 bg-red-50 p-4 text-sm font-medium text-red-700">
-              {error}
-            </div>
-          )}
-
-          <button
-            onClick={analyzeResume}
-            disabled={loading}
-            className="mt-8 w-full rounded-xl bg-slate-950 px-6 py-4 font-bold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60"
-          >
-            {loading ? "Analyzing with AI..." : "Analyze My Resume"}
-          </button>
-
-          {/* RESULTS */}
-          {result && (
-            <div className="mt-16">
-              <div className="mb-10 text-center">
-                <p className="text-sm font-bold tracking-[0.2em] text-emerald-600">
-                  ANALYSIS COMPLETE
-                </p>
-
-                <h2 className="mt-3 text-3xl font-extrabold text-slate-950">
-                  Your Job Match
-                </h2>
-
-                <p className="mt-3 text-slate-500">
-                  Here is how your resume matches this job description.
-                </p>
+          {/* JOB DESCRIPTION */}
+          <div className="rounded-2xl border border-slate-200 bg-white p-7 shadow-sm">
+            <div className="mb-5 flex items-start gap-4">
+              <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-amber-50 text-xl">
+                💼
               </div>
 
-              {/* SCORE */}
-              <div className="grid gap-6 md:grid-cols-3">
-                <div className="rounded-2xl border border-slate-200 bg-white p-7 shadow-sm">
-                  <p className="text-xs font-bold tracking-wider text-slate-500">
-                    ATS JOB MATCH
-                  </p>
-
-                  <p className="mt-2 text-sm font-semibold text-slate-700">
-                    AI Analysis
-                  </p>
-
-                  <p className="mt-1 text-xs text-slate-500">
-                    Resume-to-job compatibility
-                  </p>
-
-                  <div className="mt-5 text-5xl font-extrabold text-blue-600">
-                    {result.atsScore}%
-                  </div>
-                </div>
-
-                <div className="rounded-2xl border border-slate-200 bg-white p-7 shadow-sm">
-                  <p className="text-xs font-bold tracking-wider text-slate-500">
-                    MATCHING SKILLS
-                  </p>
-
-                  <div className="mt-2 flex items-end gap-2">
-                    <span className="text-4xl font-extrabold text-slate-950">
-                      {result.matchingSkills.length}
-                    </span>
-
-                    <span className="pb-1 text-sm text-slate-500">
-                      Found
-                    </span>
-                  </div>
-
-                  <div className="mt-5 flex flex-wrap gap-2">
-                    {result.matchingSkills.map((skill) => (
-                      <SkillChip key={skill}>{skill}</SkillChip>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="rounded-2xl border border-slate-200 bg-white p-7 shadow-sm">
-                  <p className="text-xs font-bold tracking-wider text-slate-500">
-                    MISSING SKILLS
-                  </p>
-
-                  <div className="mt-2 flex items-end gap-2">
-                    <span className="text-4xl font-extrabold text-slate-950">
-                      {result.missingSkills.length}
-                    </span>
-
-                    <span className="pb-1 text-sm text-slate-500">
-                      Gaps
-                    </span>
-                  </div>
-
-                  <div className="mt-5 flex flex-wrap gap-2">
-                    {result.missingSkills.map((skill) => (
-                      <SkillChip key={skill} missing>
-                        {skill}
-                      </SkillChip>
-                    ))}
-                  </div>
-                </div>
-              </div>
-
-              {/* KEYWORDS */}
-              <div className="mt-8 rounded-2xl border border-slate-200 bg-white p-7 shadow-sm">
-                <p className="text-xs font-bold tracking-wider text-blue-600">
-                  ATS KEYWORDS
+              <div>
+                <p className="font-bold text-slate-950">
+                  2. Add the job description
                 </p>
-
-                <h3 className="mt-2 text-xl font-bold text-slate-950">
-                  Important keywords
-                </h3>
-
                 <p className="mt-1 text-sm text-slate-500">
-                  {result.importantKeywords.length} keywords detected from the
-                  job description
+                  Paste the complete job description
                 </p>
+              </div>
+            </div>
 
+            <textarea
+              value={jobDescription}
+              onChange={(e) => setJobDescription(e.target.value)}
+              placeholder="Paste the job description here..."
+              className="h-52 w-full resize-none rounded-xl border border-slate-300 p-4 text-sm outline-none transition focus:border-blue-500 focus:ring-4 focus:ring-blue-100"
+            />
+
+            <div className="mt-2 text-right text-xs text-slate-400">
+              {jobDescription.length} characters
+            </div>
+          </div>
+        </div>
+
+        {error && (
+          <div className="mt-6 rounded-xl border border-red-200 bg-red-50 p-4 text-sm font-medium text-red-700">
+            {error}
+          </div>
+        )}
+
+        <button
+          onClick={analyzeResume}
+          disabled={loading}
+          className="mt-8 w-full rounded-xl bg-slate-950 px-6 py-4 font-bold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60"
+        >
+          {loading ? "Analyzing with AI..." : "Analyze My Resume"}
+        </button>
+
+        {/* RESULTS */}
+        {result && (
+          <div className="mt-16">
+            <div className="mb-10 text-center">
+              <p className="text-sm font-bold tracking-[0.2em] text-emerald-600">
+                ANALYSIS COMPLETE
+              </p>
+
+              <h2 className="mt-3 text-3xl font-extrabold text-slate-950">
+                Your Job Match
+              </h2>
+
+              <p className="mt-3 text-slate-500">
+                Here is how your resume matches this job description.
+              </p>
+            </div>
+
+            {/* SCORE AND SKILLS */}
+            <div className="grid gap-6 md:grid-cols-3">
+              <div className="rounded-2xl border border-slate-200 bg-white p-7 shadow-sm">
+                <p className="text-xs font-bold tracking-wider text-slate-500">
+                  ATS JOB MATCH
+                </p>
+                <p className="mt-2 text-sm font-semibold text-slate-700">
+                  AI Analysis
+                </p>
+                <p className="mt-1 text-xs text-slate-500">
+                  Resume-to-job compatibility
+                </p>
+                <div className="mt-5 text-5xl font-extrabold text-blue-600">
+                  {result.atsScore}%
+                </div>
+              </div>
+
+              <div className="rounded-2xl border border-slate-200 bg-white p-7 shadow-sm">
+                <p className="text-xs font-bold tracking-wider text-slate-500">
+                  MATCHING SKILLS
+                </p>
+                <div className="mt-2 flex items-end gap-2">
+                  <span className="text-4xl font-extrabold text-slate-950">
+                    {result.matchingSkills.length}
+                  </span>
+                  <span className="pb-1 text-sm text-slate-500">
+                    Found
+                  </span>
+                </div>
                 <div className="mt-5 flex flex-wrap gap-2">
-                  {result.importantKeywords.map((keyword) => (
-                    <KeywordChip key={keyword}>{keyword}</KeywordChip>
+                  {result.matchingSkills.map((skill) => (
+                    <SkillChip key={skill}>{skill}</SkillChip>
                   ))}
                 </div>
               </div>
 
-              {/* RESPONSIBILITIES */}
-              {result.responsibilities?.length > 0 && (
-                <div className="mt-8 rounded-2xl border border-slate-200 bg-white p-7 shadow-sm">
-                  <p className="text-xs font-bold tracking-wider text-blue-600">
-                    JOB RESPONSIBILITIES
-                  </p>
-
-                  <h3 className="mt-2 text-xl font-bold text-slate-950">
-                    What this job expects
-                  </h3>
-
-                  <div className="mt-5 grid gap-3 md:grid-cols-2">
-                    {result.responsibilities.map((item, index) => (
-                      <div
-                        key={index}
-                        className="rounded-xl bg-slate-50 p-4 text-sm leading-6 text-slate-700"
-                      >
-                        <span className="mr-2 font-bold text-blue-600">
-                          {index + 1}.
-                        </span>
-
-                        {item}
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {/* TAILORED RESUME */}
-              <div className="mt-12">
-                <div className="mb-6 text-center">
-                  <p className="text-sm font-bold tracking-[0.2em] text-blue-600">
-                    AI TAILORED RESUME
-                  </p>
-
-                  <h2 className="mt-3 text-3xl font-extrabold text-slate-950">
-                    Job-Optimized Resume Preview
-                  </h2>
-
-                  <p className="mt-3 text-slate-500">
-                    Your resume is tailored specifically for this job.
-                  </p>
-                </div>
-
-                <ResumeContent resume={result.tailoredResume} />
-              </div>
-
-              {/* PREMIUM APPLICATION */}
-              <div className="mt-12 overflow-hidden rounded-3xl border border-blue-200 bg-gradient-to-br from-blue-50 via-white to-indigo-50 shadow-sm">
-                <div className="p-8 md:p-10">
-                  <p className="text-sm font-bold tracking-[0.18em] text-blue-600">
-                    PREMIUM APPLICATION
-                  </p>
-
-                  <h2 className="mt-3 text-3xl font-extrabold text-slate-950">
-                    Unlock your complete job application
-                  </h2>
-
-                  <p className="mt-3 max-w-2xl text-slate-600">
-                    Get everything you need to move from resume analysis to
-                    application.
-                  </p>
-
-                  <div className="mt-7 grid gap-3 md:grid-cols-2">
-                    {[
-                      "Fully tailored resume",
-                      "PDF & DOCX download",
-                      "Personalized cover letter",
-                      "Recruiter message",
-                      "Interview preparation",
-                      "Job-specific improvements",
-                    ].map((item) => (
-                      <div
-                        key={item}
-                        className="rounded-xl bg-white/80 p-3 text-sm font-medium text-slate-700"
-                      >
-                        ✓ {item}
-                      </div>
-                    ))}
-                  </div>
-
-                  <div className="mt-8 flex flex-col gap-5 rounded-2xl border border-blue-100 bg-white p-6 md:flex-row md:items-center md:justify-between">
-                    <div>
-                      <p className="text-sm font-bold text-slate-500">
-                        SINGLE APPLICATION
-                      </p>
-
-                      <div className="mt-1 flex items-baseline gap-2">
-                        <span className="text-4xl font-extrabold text-slate-950">
-                          ₹199
-                        </span>
-
-                        <span className="text-sm text-slate-500">
-                          one application
-                        </span>
-                      </div>
-                    </div>
-
-                    <button
-                      onClick={unlockApplication}
-                      disabled={
-                        paymentLoading ||
-                        accessLoading ||
-                        hasApplicationAccess
-                      }
-                      className="rounded-xl bg-blue-600 px-6 py-3.5 font-bold text-white shadow-lg shadow-blue-600/20 transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
-                    >
-                      {accessLoading
-                        ? "Checking access..."
-                        : hasApplicationAccess
-                          ? "Application Unlocked ✓"
-                          : paymentLoading
-                            ? "Processing..."
-                            : "Unlock Full Application →"}
-                    </button>
-                  </div>
-
-                  <p className="mt-4 text-center text-xs text-slate-400">
-                    Secure payment • Verified payment confirmation
-                  </p>
-                </div>
-              </div>
-            </div>
-          )}
-        </section>
-
-        {/* HOW IT WORKS */}
-        <section
-          id="how-it-works"
-          className="border-y border-slate-200 bg-white"
-        >
-          <div className="mx-auto max-w-7xl px-6 py-20">
-            <div className="text-center">
-              <p className="text-sm font-bold tracking-[0.2em] text-blue-600">
-                HOW IT WORKS
-              </p>
-
-              <h2 className="mt-3 text-3xl font-extrabold text-slate-950">
-                From resume to application
-              </h2>
-
-              <p className="mx-auto mt-3 max-w-2xl text-slate-500">
-                Four simple steps to turn your existing resume into a
-                job-specific application.
-              </p>
-            </div>
-
-            <div className="mt-12 grid gap-6 md:grid-cols-4">
-              {[
-                ["01", "Upload Resume", "Add your existing resume."],
-                ["02", "Add Job", "Paste the job description."],
-                [
-                  "03",
-                  "Analyze & Tailor",
-                  "Identify matches, gaps and job-specific improvements.",
-                ],
-                [
-                  "04",
-                  "Apply",
-                  "Unlock the complete application package.",
-                ],
-              ].map(([number, title, description]) => (
-                <div
-                  key={number}
-                  className="rounded-2xl border border-slate-200 bg-slate-50 p-6"
-                >
-                  <span className="text-sm font-extrabold text-blue-600">
-                    {number}
-                  </span>
-
-                  <h3 className="mt-5 text-lg font-bold text-slate-950">
-                    {title}
-                  </h3>
-
-                  <p className="mt-2 text-sm leading-6 text-slate-500">
-                    {description}
-                  </p>
-                </div>
-              ))}
-            </div>
-          </div>
-        </section>
-
-        {/* PRICING */}
-        <section id="pricing" className="bg-slate-50">
-          <div className="mx-auto max-w-7xl px-6 py-20">
-            <div className="text-center">
-              <p className="text-sm font-bold tracking-[0.2em] text-blue-600">
-                SIMPLE PRICING
-              </p>
-
-              <h2 className="mt-3 text-3xl font-extrabold text-slate-950">
-                Choose how you want to use ResumeAI
-              </h2>
-
-              <p className="mx-auto mt-3 max-w-2xl text-slate-500">
-                Start free. Pay for individual applications or let ResumeAI
-                help manage your entire job hunt.
-              </p>
-            </div>
-
-            <div className="mx-auto mt-12 grid max-w-5xl gap-6 lg:grid-cols-3">
-              {/* FREE */}
               <div className="rounded-2xl border border-slate-200 bg-white p-7 shadow-sm">
-                <p className="text-sm font-bold text-slate-500">FREE</p>
-
-                <div className="mt-3 text-4xl font-extrabold text-slate-950">
-                  ₹0
-                </div>
-
-                <p className="mt-2 text-sm text-slate-500">
-                  Start analyzing your applications.
+                <p className="text-xs font-bold tracking-wider text-slate-500">
+                  MISSING SKILLS
                 </p>
-
-                <div className="mt-7 space-y-3 text-sm text-slate-700">
-                  <p>✓ Resume analysis</p>
-                  <p>✓ ATS job match</p>
-                  <p>✓ Matching skills</p>
-                  <p>✓ Missing skills</p>
-                  <p>✓ ATS keywords</p>
-                  <p>✓ Tailored resume preview</p>
+                <div className="mt-2 flex items-end gap-2">
+                  <span className="text-4xl font-extrabold text-slate-950">
+                    {result.missingSkills.length}
+                  </span>
+                  <span className="pb-1 text-sm text-slate-500">
+                    Gaps
+                  </span>
                 </div>
+                <div className="mt-5 flex flex-wrap gap-2">
+                  {result.missingSkills.map((skill) => (
+                    <SkillChip key={skill} missing>
+                      {skill}
+                    </SkillChip>
+                  ))}
+                </div>
+              </div>
+            </div>
 
-                <a
-                  href="#analyzer"
-                  className="mt-8 block rounded-xl border border-slate-300 px-5 py-3 text-center font-bold text-slate-800 transition hover:bg-slate-50"
-                >
-                  Start Free
-                </a>
+            {/* KEYWORDS */}
+            <div className="mt-8 rounded-2xl border border-slate-200 bg-white p-7 shadow-sm">
+              <p className="text-xs font-bold tracking-wider text-blue-600">
+                ATS KEYWORDS
+              </p>
+              <h3 className="mt-2 text-xl font-bold text-slate-950">
+                Important keywords
+              </h3>
+              <p className="mt-1 text-sm text-slate-500">
+                {result.importantKeywords.length} keywords detected from
+                the job description
+              </p>
+              <div className="mt-5 flex flex-wrap gap-2">
+                {result.importantKeywords.map((keyword) => (
+                  <KeywordChip key={keyword}>{keyword}</KeywordChip>
+                ))}
+              </div>
+            </div>
+
+            {/* RESPONSIBILITIES */}
+            {result.responsibilities?.length > 0 && (
+              <div className="mt-8 rounded-2xl border border-slate-200 bg-white p-7 shadow-sm">
+                <p className="text-xs font-bold tracking-wider text-blue-600">
+                  JOB RESPONSIBILITIES
+                </p>
+                <h3 className="mt-2 text-xl font-bold text-slate-950">
+                  What this job expects
+                </h3>
+                <div className="mt-5 grid gap-3 md:grid-cols-2">
+                  {result.responsibilities.map((item, index) => (
+                    <div
+                      key={index}
+                      className="rounded-xl bg-slate-50 p-4 text-sm leading-6 text-slate-700"
+                    >
+                      <span className="mr-2 font-bold text-blue-600">
+                        {index + 1}.
+                      </span>
+                      {item}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* TAILORED RESUME */}
+            <div className="mt-12">
+              <div className="mb-6 text-center">
+                <p className="text-sm font-bold tracking-[0.2em] text-blue-600">
+                  AI TAILORED RESUME
+                </p>
+                <h2 className="mt-3 text-3xl font-extrabold text-slate-950">
+                  Job-Optimized Resume Preview
+                </h2>
+                <p className="mt-3 text-slate-500">
+                  Your resume is tailored specifically for this job.
+                </p>
               </div>
 
-              {/* SINGLE APPLICATION */}
-              <div className="relative rounded-2xl border-2 border-blue-500 bg-white p-7 shadow-xl shadow-blue-500/10">
-                <div className="absolute right-5 top-5 rounded-full bg-blue-600 px-3 py-1 text-xs font-bold text-white">
-                  POPULAR
-                </div>
+              <ResumeContent resume={result.tailoredResume} />
+            </div>
 
-                <p className="text-sm font-bold text-blue-600">
-                  SINGLE APPLICATION
+            {/* PREMIUM APPLICATION */}
+            <div className="mt-12 overflow-hidden rounded-3xl border border-blue-200 bg-gradient-to-br from-blue-50 via-white to-indigo-50 shadow-sm">
+              <div className="p-8 md:p-10">
+                <p className="text-sm font-bold tracking-[0.18em] text-blue-600">
+                  PREMIUM APPLICATION
                 </p>
 
-                <div className="mt-3 text-4xl font-extrabold text-slate-950">
-                  ₹199
-                </div>
+                <h2 className="mt-3 text-3xl font-extrabold text-slate-950">
+                  Unlock your complete job application
+                </h2>
 
-                <p className="mt-2 text-sm text-slate-500">
-                  One complete application package.
+                <p className="mt-3 max-w-2xl text-slate-600">
+                  Get everything you need to move from resume analysis to
+                  application.
                 </p>
 
-                <div className="mt-7 space-y-3 text-sm text-slate-700">
-                  <p>✓ Everything in Free</p>
-                  <p>✓ Fully tailored resume</p>
-                  <p>✓ PDF/DOCX download</p>
-                  <p>✓ Personalized cover letter</p>
-                  <p>✓ Recruiter message</p>
-                  <p>✓ Interview preparation</p>
-                  <p>✓ Job-specific improvements</p>
+                <div className="mt-7 grid gap-3 md:grid-cols-2">
+                  {[
+                    "Fully tailored resume",
+                    "PDF & DOCX download",
+                    "Personalized cover letter",
+                    "Recruiter message",
+                    "Interview preparation",
+                    "Job-specific improvements",
+                  ].map((item) => (
+                    <div
+                      key={item}
+                      className="rounded-xl bg-white/80 p-3 text-sm font-medium text-slate-700"
+                    >
+                      ✓ {item}
+                    </div>
+                  ))}
                 </div>
 
-                <button
-                  onClick={unlockApplication}
-                  disabled={
-                    paymentLoading ||
-                    accessLoading ||
-                    hasApplicationAccess
-                  }
-                  className="mt-8 w-full rounded-xl bg-blue-600 px-5 py-3 font-bold text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
-                >
-                  {accessLoading
-                    ? "Checking access..."
-                    : hasApplicationAccess
-                      ? "Application Unlocked ✓"
-                      : paymentLoading
-                        ? "Processing..."
-                        : "Get Application →"}
-                </button>
-              </div>
+                <div className="mt-8 flex flex-col gap-5 rounded-2xl border border-blue-100 bg-white p-6 md:flex-row md:items-center md:justify-between">
+                  <div>
+                    <p className="text-sm font-bold text-slate-500">
+                      SINGLE APPLICATION
+                    </p>
+                    <div className="mt-1 flex items-baseline gap-2">
+                      <span className="text-4xl font-extrabold text-slate-950">
+                        ₹199
+                      </span>
+                      <span className="text-sm text-slate-500">
+                        one application
+                      </span>
+                    </div>
+                  </div>
 
-              {/* JOB HUNTER */}
-              <div className="rounded-2xl border border-slate-200 bg-slate-950 p-7 text-white shadow-xl">
-                <p className="text-sm font-bold text-blue-300">
-                  JOB HUNTER
+                  <button
+                    onClick={unlockApplication}
+                    disabled={
+                      paymentLoading ||
+                      applicationAccessLoading ||
+                      hasApplicationAccess
+                    }
+                    className="rounded-xl bg-blue-600 px-6 py-3.5 font-bold text-white shadow-lg shadow-blue-600/20 transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    {applicationAccessLoading
+                      ? "Checking access..."
+                      : hasApplicationAccess
+                        ? "Application Unlocked ✓"
+                        : paymentLoading
+                          ? "Processing..."
+                          : "Unlock Full Application →"}
+                  </button>
+                </div>
+
+                <p className="mt-4 text-center text-xs text-slate-400">
+                  Secure payment • Verified payment confirmation
                 </p>
-
-                <div className="mt-3 flex items-baseline gap-2">
-                  <span className="text-4xl font-extrabold">₹599</span>
-
-                  <span className="text-sm text-slate-400">/month</span>
-                </div>
-
-                <p className="mt-2 text-sm text-slate-400">
-                  Your AI assistant for the entire job hunt.
-                </p>
-
-                <div className="mt-7 space-y-3 text-sm text-slate-200">
-                  <p>✓ Find relevant jobs</p>
-                  <p>✓ Personalized job recommendations</p>
-                  <p>✓ AI job-fit analysis</p>
-                  <p>✓ Multiple tailored applications</p>
-                  <p>✓ Cover letters</p>
-                  <p>✓ Recruiter messages</p>
-                  <p>✓ Interview preparation</p>
-                  <p>✓ Application tracking</p>
-                  <p>✓ Skill-gap analysis</p>
-                </div>
-
-                <button
-                  onClick={startJobHunter}
-                  disabled={subscriptionLoading}
-                  className="mt-8 w-full rounded-xl bg-white px-5 py-3 font-bold text-slate-950 transition hover:bg-slate-100 disabled:opacity-60"
-                >
-                  {subscriptionLoading
-                    ? "Processing..."
-                    : "Start Job Hunter →"}
-                </button>
               </div>
             </div>
           </div>
-        </section>
+        )}
+      </section>
 
-        {/* FOOTER */}
-        <footer className="border-t border-slate-200 bg-white">
-          <div className="mx-auto max-w-7xl px-6 py-8 text-center">
-            <p className="font-extrabold text-slate-950">ResumeAI</p>
-
-            <p className="mt-2 text-sm text-slate-500">
-              © 2026 ResumeAI. AI-powered job applications.
+      {/* HOW IT WORKS */}
+      <section
+        id="how-it-works"
+        className="border-y border-slate-200 bg-white"
+      >
+        <div className="mx-auto max-w-7xl px-6 py-20">
+          <div className="text-center">
+            <p className="text-sm font-bold tracking-[0.2em] text-blue-600">
+              HOW IT WORKS
+            </p>
+            <h2 className="mt-3 text-3xl font-extrabold text-slate-950">
+              From resume to application
+            </h2>
+            <p className="mx-auto mt-3 max-w-2xl text-slate-500">
+              Four simple steps to turn your existing resume into a
+              job-specific application.
             </p>
           </div>
-        </footer>
-      </main>
-    </>
+
+          <div className="mt-12 grid gap-6 md:grid-cols-4">
+            {[
+              ["01", "Upload Resume", "Add your existing resume."],
+              ["02", "Add Job", "Paste the job description."],
+              [
+                "03",
+                "Analyze & Tailor",
+                "Identify matches, gaps and job-specific improvements.",
+              ],
+              [
+                "04",
+                "Apply",
+                "Unlock the complete application package.",
+              ],
+            ].map(([number, title, description]) => (
+              <div
+                key={number}
+                className="rounded-2xl border border-slate-200 bg-slate-50 p-6"
+              >
+                <span className="text-sm font-extrabold text-blue-600">
+                  {number}
+                </span>
+                <h3 className="mt-5 text-lg font-bold text-slate-950">
+                  {title}
+                </h3>
+                <p className="mt-2 text-sm leading-6 text-slate-500">
+                  {description}
+                </p>
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* PRICING */}
+      <section id="pricing" className="bg-slate-50">
+        <div className="mx-auto max-w-7xl px-6 py-20">
+          <div className="text-center">
+            <p className="text-sm font-bold tracking-[0.2em] text-blue-600">
+              SIMPLE PRICING
+            </p>
+            <h2 className="mt-3 text-3xl font-extrabold text-slate-950">
+              Choose how you want to use ResumeAI
+            </h2>
+            <p className="mx-auto mt-3 max-w-2xl text-slate-500">
+              Start free. Pay for individual applications or let ResumeAI
+              help manage your entire job hunt.
+            </p>
+          </div>
+
+          <div className="mx-auto mt-12 grid max-w-5xl gap-6 lg:grid-cols-3">
+            {/* FREE */}
+            <div className="rounded-2xl border border-slate-200 bg-white p-7 shadow-sm">
+              <p className="text-sm font-bold text-slate-500">FREE</p>
+              <div className="mt-3 text-4xl font-extrabold text-slate-950">
+                ₹0
+              </div>
+              <p className="mt-2 text-sm text-slate-500">
+                Start analyzing your applications.
+              </p>
+
+              <div className="mt-7 space-y-3 text-sm text-slate-700">
+                <p>✓ Resume analysis</p>
+                <p>✓ ATS job match</p>
+                <p>✓ Matching skills</p>
+                <p>✓ Missing skills</p>
+                <p>✓ ATS keywords</p>
+                <p>✓ Tailored resume preview</p>
+              </div>
+
+              <a
+                href="#analyzer"
+                className="mt-8 block rounded-xl border border-slate-300 px-5 py-3 text-center font-bold text-slate-800 transition hover:bg-slate-50"
+              >
+                Start Free
+              </a>
+            </div>
+
+            {/* SINGLE APPLICATION */}
+            <div className="relative rounded-2xl border-2 border-blue-500 bg-white p-7 shadow-xl shadow-blue-500/10">
+              <div className="absolute right-5 top-5 rounded-full bg-blue-600 px-3 py-1 text-xs font-bold text-white">
+                POPULAR
+              </div>
+
+              <p className="text-sm font-bold text-blue-600">
+                SINGLE APPLICATION
+              </p>
+              <div className="mt-3 text-4xl font-extrabold text-slate-950">
+                ₹199
+              </div>
+              <p className="mt-2 text-sm text-slate-500">
+                One complete application package.
+              </p>
+
+              <div className="mt-7 space-y-3 text-sm text-slate-700">
+                <p>✓ Everything in Free</p>
+                <p>✓ Fully tailored resume</p>
+                <p>✓ PDF/DOCX download</p>
+                <p>✓ Personalized cover letter</p>
+                <p>✓ Recruiter message</p>
+                <p>✓ Interview preparation</p>
+                <p>✓ Job-specific improvements</p>
+              </div>
+
+              <button
+                onClick={unlockApplication}
+                disabled={
+                  paymentLoading ||
+                  applicationAccessLoading ||
+                  hasApplicationAccess
+                }
+                className="mt-8 w-full rounded-xl bg-blue-600 px-5 py-3 font-bold text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {applicationAccessLoading
+                  ? "Checking access..."
+                  : hasApplicationAccess
+                    ? "Application Unlocked ✓"
+                    : paymentLoading
+                      ? "Processing..."
+                      : "Get Application →"}
+              </button>
+            </div>
+
+            {/* JOB HUNTER */}
+            <div className="rounded-2xl border border-slate-200 bg-slate-950 p-7 text-white shadow-xl">
+              <p className="text-sm font-bold text-blue-300">
+                JOB HUNTER
+              </p>
+
+              <div className="mt-3 flex items-baseline gap-2">
+                <span className="text-4xl font-extrabold">₹599</span>
+                <span className="text-sm text-slate-400">/month</span>
+              </div>
+
+              <p className="mt-2 text-sm text-slate-400">
+                Your AI assistant for the entire job hunt.
+              </p>
+
+              <div className="mt-7 space-y-3 text-sm text-slate-200">
+                <p>✓ Find relevant jobs</p>
+                <p>✓ Personalized job recommendations</p>
+                <p>✓ AI job-fit analysis</p>
+                <p>✓ Multiple tailored applications</p>
+                <p>✓ Cover letters</p>
+                <p>✓ Recruiter messages</p>
+                <p>✓ Interview preparation</p>
+                <p>✓ Application tracking</p>
+                <p>✓ Skill-gap analysis</p>
+              </div>
+
+              <button
+                onClick={startJobHunter}
+                disabled={
+                  subscriptionLoading ||
+                  jobHunterAccessLoading ||
+                  jobHunterAccess
+                }
+                className="mt-8 w-full rounded-xl bg-white px-5 py-3 font-bold text-slate-950 transition hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {jobHunterAccessLoading
+                  ? "Checking access..."
+                  : jobHunterAccess
+                    ? "Job Hunter Activated ✓"
+                    : subscriptionLoading
+                      ? "Processing..."
+                      : "Start Job Hunter →"}
+              </button>
+
+              {jobHunterAccess && (
+                <p className="mt-3 text-center text-sm font-semibold text-emerald-300">
+                  Your Job Hunter access is active.
+                </p>
+              )}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* FOOTER */}
+      <footer className="border-t border-slate-200 bg-white">
+        <div className="mx-auto max-w-7xl px-6 py-8 text-center">
+          <p className="font-extrabold text-slate-950">ResumeAI</p>
+          <p className="mt-2 text-sm text-slate-500">
+            © 2026 ResumeAI. AI-powered job applications.
+          </p>
+        </div>
+      </footer>
+    </main>
   );
 }
+```
