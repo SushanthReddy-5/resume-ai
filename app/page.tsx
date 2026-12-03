@@ -87,7 +87,6 @@ function ResumeContent({ resume }: { resume: string }) {
 
   let candidateName = "Your Name";
   let candidateTitle = "Professional Profile";
-
   let startIndex = 0;
 
   if (
@@ -163,10 +162,7 @@ function ResumeContent({ resume }: { resume: string }) {
           const bullet = line.startsWith("•") || line.startsWith("-");
 
           return (
-            <p
-              key={index}
-              className={bullet ? "pl-3" : ""}
-            >
+            <p key={index} className={bullet ? "pl-3" : ""}>
               {line}
             </p>
           );
@@ -185,6 +181,8 @@ export default function Home() {
 
   const [userEmail, setUserEmail] = useState<string | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
+  const [paymentLoading, setPaymentLoading] = useState(false);
+  const [subscriptionLoading, setSubscriptionLoading] = useState(false);
 
   useEffect(() => {
     async function getUser() {
@@ -216,7 +214,6 @@ export default function Home() {
 
   function handleFileChange(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0] || null;
-
     setResumeFile(file);
     setError("");
   }
@@ -238,7 +235,6 @@ export default function Home() {
 
     try {
       const formData = new FormData();
-
       formData.append("resume", resumeFile);
       formData.append("jobDescription", jobDescription);
 
@@ -256,9 +252,7 @@ export default function Home() {
       setResult(data);
     } catch (err) {
       setError(
-        err instanceof Error
-          ? err.message
-          : "Something went wrong."
+        err instanceof Error ? err.message : "Something went wrong."
       );
     } finally {
       setLoading(false);
@@ -266,6 +260,8 @@ export default function Home() {
   }
 
   async function unlockApplication() {
+    if (paymentLoading) return;
+
     try {
       if (!userEmail) {
         alert("Please log in before making a payment.");
@@ -273,9 +269,12 @@ export default function Home() {
         return;
       }
 
+      setPaymentLoading(true);
+
       if (!(window as any).Razorpay) {
-        alert("Payment system is still loading. Please try again.");
-        return;
+        throw new Error(
+          "Razorpay is still loading. Please refresh and try again."
+        );
       }
 
       const response = await fetch("/api/payment/create-order", {
@@ -285,7 +284,11 @@ export default function Home() {
       const order = await response.json();
 
       if (!response.ok) {
-        throw new Error(order.error || "Unable to create payment order");
+        throw new Error(order.error || "Unable to create payment order.");
+      }
+
+      if (!order.id || !order.key_id) {
+        throw new Error("Invalid payment order returned by server.");
       }
 
       const options = {
@@ -293,14 +296,8 @@ export default function Home() {
         amount: order.amount,
         currency: order.currency,
         name: "ResumeAI",
-        description: "Single Application",
+        description: "Single Application Package",
         order_id: order.id,
-
-        handler: function (paymentResponse: any) {
-          alert(
-            `Payment successful!\nPayment ID: ${paymentResponse.razorpay_payment_id}`
-          );
-        },
 
         prefill: {
           email: userEmail,
@@ -309,9 +306,64 @@ export default function Home() {
         theme: {
           color: "#2563eb",
         },
+
+        handler: async function (payment: any) {
+          try {
+            const verifyResponse = await fetch("/api/payment/verify", {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+              },
+              body: JSON.stringify({
+                razorpay_order_id: payment.razorpay_order_id,
+                razorpay_payment_id: payment.razorpay_payment_id,
+                razorpay_signature: payment.razorpay_signature,
+              }),
+            });
+
+            const verification = await verifyResponse.json();
+
+            if (!verifyResponse.ok) {
+              throw new Error(
+                verification.error || "Payment verification failed."
+              );
+            }
+
+            alert("₹199 payment verified successfully! Your package is unlocked.");
+
+            window.location.reload();
+          } catch (verificationError) {
+            console.error("Payment verification error:", verificationError);
+
+            alert(
+              verificationError instanceof Error
+                ? verificationError.message
+                : "Payment verification failed. Contact support."
+            );
+          } finally {
+            setPaymentLoading(false);
+          }
+        },
+
+        modal: {
+          ondismiss: function () {
+            setPaymentLoading(false);
+          },
+        },
       };
 
       const razorpay = new (window as any).Razorpay(options);
+
+      razorpay.on("payment.failed", function (paymentError: any) {
+        console.error("Razorpay payment failed:", paymentError);
+        setPaymentLoading(false);
+
+        alert(
+          paymentError?.error?.description ||
+            "Payment failed. Please try again."
+        );
+      });
+
       razorpay.open();
     } catch (error) {
       console.error("Payment error:", error);
@@ -321,10 +373,14 @@ export default function Home() {
           ? error.message
           : "Unable to start payment. Please try again."
       );
+
+      setPaymentLoading(false);
     }
   }
 
   async function startJobHunter() {
+    if (subscriptionLoading) return;
+
     try {
       if (!userEmail) {
         alert("Please log in first.");
@@ -332,9 +388,12 @@ export default function Home() {
         return;
       }
 
+      setSubscriptionLoading(true);
+
       if (!(window as any).Razorpay) {
-        alert("Payment system is loading. Please try again.");
-        return;
+        throw new Error(
+          "Razorpay is still loading. Please refresh and try again."
+        );
       }
 
       const response = await fetch("/api/subscription/create", {
@@ -348,7 +407,9 @@ export default function Home() {
       }
 
       if (!data.subscription_id || !data.key_id) {
-        throw new Error("Subscription details were not returned by the server.");
+        throw new Error(
+          "Subscription details were not returned by the server."
+        );
       }
 
       const options = {
@@ -356,34 +417,55 @@ export default function Home() {
         subscription_id: data.subscription_id,
         name: "ResumeAI",
         description: "Job Hunter - ₹599/month",
+
         prefill: {
           email: userEmail,
         },
+
         theme: {
           color: "#2563eb",
         },
+
         handler: function (paymentResponse: any) {
           console.log("Job Hunter authorization response:", paymentResponse);
+
           alert(
-            "Payment authorization submitted. Your subscription will be confirmed after server-side signature verification."
+            "Razorpay received your subscription authorization. Job Hunter access is not activated yet because subscription server-side verification must be completed."
           );
+
+          setSubscriptionLoading(false);
         },
+
         modal: {
           ondismiss: function () {
-            console.log("Job Hunter checkout was closed.");
+            setSubscriptionLoading(false);
           },
         },
       };
 
       const razorpay = new (window as any).Razorpay(options);
+
+      razorpay.on("payment.failed", function (paymentError: any) {
+        console.error("Subscription payment failed:", paymentError);
+        setSubscriptionLoading(false);
+
+        alert(
+          paymentError?.error?.description ||
+            "Subscription payment failed. Please try again."
+        );
+      });
+
       razorpay.open();
     } catch (error) {
       console.error("Job Hunter subscription error:", error);
+
       alert(
         error instanceof Error
           ? error.message
-          : "Unable to start Job Hunter subscription. Please try again."
+          : "Unable to start Job Hunter subscription."
       );
+
+      setSubscriptionLoading(false);
     }
   }
 
@@ -395,11 +477,9 @@ export default function Home() {
       />
 
       <main className="min-h-screen bg-slate-50 text-slate-900">
-
         {/* NAVBAR */}
         <nav className="sticky top-0 z-50 border-b border-slate-200 bg-white/95 backdrop-blur">
           <div className="mx-auto flex max-w-7xl items-center justify-between px-6 py-4">
-
             <a
               href="#top"
               className="text-xl font-extrabold tracking-tight text-slate-950"
@@ -408,17 +488,11 @@ export default function Home() {
             </a>
 
             <div className="hidden items-center gap-8 text-sm font-medium md:flex">
-              <a
-                href="#how-it-works"
-                className="hover:text-blue-600"
-              >
+              <a href="#how-it-works" className="hover:text-blue-600">
                 How it works
               </a>
 
-              <a
-                href="#pricing"
-                className="hover:text-blue-600"
-              >
+              <a href="#pricing" className="hover:text-blue-600">
                 Pricing
               </a>
             </div>
@@ -455,17 +529,12 @@ export default function Home() {
                 </>
               )}
             </div>
-
           </div>
         </nav>
 
         {/* HERO */}
-        <section
-          id="top"
-          className="border-b border-slate-200 bg-white"
-        >
+        <section id="top" className="border-b border-slate-200 bg-white">
           <div className="mx-auto max-w-7xl px-6 py-20 text-center">
-
             <p className="mb-4 text-sm font-bold tracking-[0.2em] text-blue-600">
               AI-POWERED JOB APPLICATION ASSISTANT
             </p>
@@ -488,23 +557,15 @@ export default function Home() {
             >
               Analyze My Resume →
             </a>
-
           </div>
         </section>
 
         {/* ANALYZER */}
-        <section
-          id="analyzer"
-          className="mx-auto max-w-7xl px-6 py-16"
-        >
-
+        <section id="analyzer" className="mx-auto max-w-7xl px-6 py-16">
           <div className="grid gap-8 lg:grid-cols-2">
-
             {/* RESUME */}
             <div className="rounded-2xl border border-slate-200 bg-white p-7 shadow-sm">
-
               <div className="mb-5 flex items-start gap-4">
-
                 <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-blue-50 text-xl">
                   📄
                 </div>
@@ -518,11 +579,9 @@ export default function Home() {
                     PDF, DOCX or text resume
                   </p>
                 </div>
-
               </div>
 
               <label className="block cursor-pointer rounded-xl border-2 border-dashed border-slate-300 p-7 text-center transition hover:border-blue-400 hover:bg-blue-50/30">
-
                 <input
                   type="file"
                   accept=".pdf,.docx,.txt"
@@ -532,7 +591,6 @@ export default function Home() {
 
                 {resumeFile ? (
                   <div>
-
                     <p className="font-semibold text-slate-900">
                       📄 {resumeFile.name}
                     </p>
@@ -544,7 +602,6 @@ export default function Home() {
                     <p className="mt-3 text-sm font-semibold text-emerald-600">
                       ✓ Resume ready for analysis
                     </p>
-
                   </div>
                 ) : (
                   <>
@@ -557,16 +614,12 @@ export default function Home() {
                     </p>
                   </>
                 )}
-
               </label>
-
             </div>
 
             {/* JOB DESCRIPTION */}
             <div className="rounded-2xl border border-slate-200 bg-white p-7 shadow-sm">
-
               <div className="mb-5 flex items-start gap-4">
-
                 <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-amber-50 text-xl">
                   💼
                 </div>
@@ -580,7 +633,6 @@ export default function Home() {
                     Paste the complete job description
                   </p>
                 </div>
-
               </div>
 
               <textarea
@@ -593,9 +645,7 @@ export default function Home() {
               <div className="mt-2 text-right text-xs text-slate-400">
                 {jobDescription.length} characters
               </div>
-
             </div>
-
           </div>
 
           {error && (
@@ -609,17 +659,13 @@ export default function Home() {
             disabled={loading}
             className="mt-8 w-full rounded-xl bg-slate-950 px-6 py-4 font-bold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60"
           >
-            {loading
-              ? "Analyzing with AI..."
-              : "Analyze My Resume"}
+            {loading ? "Analyzing with AI..." : "Analyze My Resume"}
           </button>
 
           {/* RESULTS */}
           {result && (
             <div className="mt-16">
-
               <div className="mb-10 text-center">
-
                 <p className="text-sm font-bold tracking-[0.2em] text-emerald-600">
                   ANALYSIS COMPLETE
                 </p>
@@ -631,14 +677,11 @@ export default function Home() {
                 <p className="mt-3 text-slate-500">
                   Here is how your resume matches this job description.
                 </p>
-
               </div>
 
               {/* SCORE */}
               <div className="grid gap-6 md:grid-cols-3">
-
                 <div className="rounded-2xl border border-slate-200 bg-white p-7 shadow-sm">
-
                   <p className="text-xs font-bold tracking-wider text-slate-500">
                     ATS JOB MATCH
                   </p>
@@ -654,17 +697,14 @@ export default function Home() {
                   <div className="mt-5 text-5xl font-extrabold text-blue-600">
                     {result.atsScore}%
                   </div>
-
                 </div>
 
                 <div className="rounded-2xl border border-slate-200 bg-white p-7 shadow-sm">
-
                   <p className="text-xs font-bold tracking-wider text-slate-500">
                     MATCHING SKILLS
                   </p>
 
                   <div className="mt-2 flex items-end gap-2">
-
                     <span className="text-4xl font-extrabold text-slate-950">
                       {result.matchingSkills.length}
                     </span>
@@ -672,29 +712,21 @@ export default function Home() {
                     <span className="pb-1 text-sm text-slate-500">
                       Found
                     </span>
-
                   </div>
 
                   <div className="mt-5 flex flex-wrap gap-2">
-
                     {result.matchingSkills.map((skill) => (
-                      <SkillChip key={skill}>
-                        {skill}
-                      </SkillChip>
+                      <SkillChip key={skill}>{skill}</SkillChip>
                     ))}
-
                   </div>
-
                 </div>
 
                 <div className="rounded-2xl border border-slate-200 bg-white p-7 shadow-sm">
-
                   <p className="text-xs font-bold tracking-wider text-slate-500">
                     MISSING SKILLS
                   </p>
 
                   <div className="mt-2 flex items-end gap-2">
-
                     <span className="text-4xl font-extrabold text-slate-950">
                       {result.missingSkills.length}
                     </span>
@@ -702,29 +734,20 @@ export default function Home() {
                     <span className="pb-1 text-sm text-slate-500">
                       Gaps
                     </span>
-
                   </div>
 
                   <div className="mt-5 flex flex-wrap gap-2">
-
                     {result.missingSkills.map((skill) => (
-                      <SkillChip
-                        key={skill}
-                        missing
-                      >
+                      <SkillChip key={skill} missing>
                         {skill}
                       </SkillChip>
                     ))}
-
                   </div>
-
                 </div>
-
               </div>
 
               {/* KEYWORDS */}
               <div className="mt-8 rounded-2xl border border-slate-200 bg-white p-7 shadow-sm">
-
                 <p className="text-xs font-bold tracking-wider text-blue-600">
                   ATS KEYWORDS
                 </p>
@@ -734,25 +757,20 @@ export default function Home() {
                 </h3>
 
                 <p className="mt-1 text-sm text-slate-500">
-                  {result.importantKeywords.length} keywords detected from the job description
+                  {result.importantKeywords.length} keywords detected from the
+                  job description
                 </p>
 
                 <div className="mt-5 flex flex-wrap gap-2">
-
                   {result.importantKeywords.map((keyword) => (
-                    <KeywordChip key={keyword}>
-                      {keyword}
-                    </KeywordChip>
+                    <KeywordChip key={keyword}>{keyword}</KeywordChip>
                   ))}
-
                 </div>
-
               </div>
 
               {/* RESPONSIBILITIES */}
               {result.responsibilities?.length > 0 && (
                 <div className="mt-8 rounded-2xl border border-slate-200 bg-white p-7 shadow-sm">
-
                   <p className="text-xs font-bold tracking-wider text-blue-600">
                     JOB RESPONSIBILITIES
                   </p>
@@ -762,7 +780,6 @@ export default function Home() {
                   </h3>
 
                   <div className="mt-5 grid gap-3 md:grid-cols-2">
-
                     {result.responsibilities.map((item, index) => (
                       <div
                         key={index}
@@ -775,17 +792,13 @@ export default function Home() {
                         {item}
                       </div>
                     ))}
-
                   </div>
-
                 </div>
               )}
 
               {/* TAILORED RESUME */}
               <div className="mt-12">
-
                 <div className="mb-6 text-center">
-
                   <p className="text-sm font-bold tracking-[0.2em] text-blue-600">
                     AI TAILORED RESUME
                   </p>
@@ -797,20 +810,14 @@ export default function Home() {
                   <p className="mt-3 text-slate-500">
                     Your resume is tailored specifically for this job.
                   </p>
-
                 </div>
 
-                <ResumeContent
-                  resume={result.tailoredResume}
-                />
-
+                <ResumeContent resume={result.tailoredResume} />
               </div>
 
               {/* PREMIUM APPLICATION */}
               <div className="mt-12 overflow-hidden rounded-3xl border border-blue-200 bg-gradient-to-br from-blue-50 via-white to-indigo-50 shadow-sm">
-
                 <div className="p-8 md:p-10">
-
                   <p className="text-sm font-bold tracking-[0.18em] text-blue-600">
                     PREMIUM APPLICATION
                   </p>
@@ -820,11 +827,11 @@ export default function Home() {
                   </h2>
 
                   <p className="mt-3 max-w-2xl text-slate-600">
-                    Get everything you need to move from resume analysis to application.
+                    Get everything you need to move from resume analysis to
+                    application.
                   </p>
 
                   <div className="mt-7 grid gap-3 md:grid-cols-2">
-
                     {[
                       "Fully tailored resume",
                       "PDF & DOCX download",
@@ -840,19 +847,15 @@ export default function Home() {
                         ✓ {item}
                       </div>
                     ))}
-
                   </div>
 
                   <div className="mt-8 flex flex-col gap-5 rounded-2xl border border-blue-100 bg-white p-6 md:flex-row md:items-center md:justify-between">
-
                     <div>
-
                       <p className="text-sm font-bold text-slate-500">
                         SINGLE APPLICATION
                       </p>
 
                       <div className="mt-1 flex items-baseline gap-2">
-
                         <span className="text-4xl font-extrabold text-slate-950">
                           ₹199
                         </span>
@@ -860,31 +863,27 @@ export default function Home() {
                         <span className="text-sm text-slate-500">
                           one application
                         </span>
-
                       </div>
-
                     </div>
 
                     <button
                       onClick={unlockApplication}
-                      className="rounded-xl bg-blue-600 px-6 py-3.5 font-bold text-white shadow-lg shadow-blue-600/20 transition hover:bg-blue-700"
+                      disabled={paymentLoading}
+                      className="rounded-xl bg-blue-600 px-6 py-3.5 font-bold text-white shadow-lg shadow-blue-600/20 transition hover:bg-blue-700 disabled:opacity-60"
                     >
-                      Unlock Full Application →
+                      {paymentLoading
+                        ? "Processing..."
+                        : "Unlock Full Application →"}
                     </button>
-
                   </div>
 
                   <p className="mt-4 text-center text-xs text-slate-400">
-                    Secure payment • Instant access
+                    Secure payment • Verified payment confirmation
                   </p>
-
                 </div>
-
               </div>
-
             </div>
           )}
-
         </section>
 
         {/* HOW IT WORKS */}
@@ -892,11 +891,8 @@ export default function Home() {
           id="how-it-works"
           className="border-y border-slate-200 bg-white"
         >
-
           <div className="mx-auto max-w-7xl px-6 py-20">
-
             <div className="text-center">
-
               <p className="text-sm font-bold tracking-[0.2em] text-blue-600">
                 HOW IT WORKS
               </p>
@@ -906,13 +902,12 @@ export default function Home() {
               </h2>
 
               <p className="mx-auto mt-3 max-w-2xl text-slate-500">
-                Four simple steps to turn your existing resume into a job-specific application.
+                Four simple steps to turn your existing resume into a
+                job-specific application.
               </p>
-
             </div>
 
             <div className="mt-12 grid gap-6 md:grid-cols-4">
-
               {[
                 ["01", "Upload Resume", "Add your existing resume."],
                 ["02", "Add Job", "Paste the job description."],
@@ -931,7 +926,6 @@ export default function Home() {
                   key={number}
                   className="rounded-2xl border border-slate-200 bg-slate-50 p-6"
                 >
-
                   <span className="text-sm font-extrabold text-blue-600">
                     {number}
                   </span>
@@ -943,25 +937,16 @@ export default function Home() {
                   <p className="mt-2 text-sm leading-6 text-slate-500">
                     {description}
                   </p>
-
                 </div>
               ))}
-
             </div>
-
           </div>
         </section>
 
         {/* PRICING */}
-        <section
-          id="pricing"
-          className="bg-slate-50"
-        >
-
+        <section id="pricing" className="bg-slate-50">
           <div className="mx-auto max-w-7xl px-6 py-20">
-
             <div className="text-center">
-
               <p className="text-sm font-bold tracking-[0.2em] text-blue-600">
                 SIMPLE PRICING
               </p>
@@ -971,19 +956,15 @@ export default function Home() {
               </h2>
 
               <p className="mx-auto mt-3 max-w-2xl text-slate-500">
-                Start free. Pay for individual applications or let ResumeAI help manage your entire job hunt.
+                Start free. Pay for individual applications or let ResumeAI
+                help manage your entire job hunt.
               </p>
-
             </div>
 
             <div className="mx-auto mt-12 grid max-w-5xl gap-6 lg:grid-cols-3">
-
               {/* FREE */}
               <div className="rounded-2xl border border-slate-200 bg-white p-7 shadow-sm">
-
-                <p className="text-sm font-bold text-slate-500">
-                  FREE
-                </p>
+                <p className="text-sm font-bold text-slate-500">FREE</p>
 
                 <div className="mt-3 text-4xl font-extrabold text-slate-950">
                   ₹0
@@ -1008,12 +989,10 @@ export default function Home() {
                 >
                   Start Free
                 </a>
-
               </div>
 
               {/* SINGLE APPLICATION */}
               <div className="relative rounded-2xl border-2 border-blue-500 bg-white p-7 shadow-xl shadow-blue-500/10">
-
                 <div className="absolute right-5 top-5 rounded-full bg-blue-600 px-3 py-1 text-xs font-bold text-white">
                   POPULAR
                 </div>
@@ -1042,30 +1021,21 @@ export default function Home() {
 
                 <button
                   onClick={unlockApplication}
-                  className="mt-8 w-full rounded-xl bg-blue-600 px-5 py-3 font-bold text-white transition hover:bg-blue-700"
+                  disabled={paymentLoading}
+                  className="mt-8 w-full rounded-xl bg-blue-600 px-5 py-3 font-bold text-white transition hover:bg-blue-700 disabled:opacity-60"
                 >
-                  Get Application →
+                  {paymentLoading ? "Processing..." : "Get Application →"}
                 </button>
-
               </div>
 
               {/* JOB HUNTER */}
               <div className="rounded-2xl border border-slate-200 bg-slate-950 p-7 text-white shadow-xl">
-
-                <p className="text-sm font-bold text-blue-300">
-                  JOB HUNTER
-                </p>
+                <p className="text-sm font-bold text-blue-300">JOB HUNTER</p>
 
                 <div className="mt-3 flex items-baseline gap-2">
+                  <span className="text-4xl font-extrabold">₹599</span>
 
-                  <span className="text-4xl font-extrabold">
-                    ₹599
-                  </span>
-
-                  <span className="text-sm text-slate-400">
-                    /month
-                  </span>
-
+                  <span className="text-sm text-slate-400">/month</span>
                 </div>
 
                 <p className="mt-2 text-sm text-slate-400">
@@ -1086,35 +1056,28 @@ export default function Home() {
 
                 <button
                   onClick={startJobHunter}
-                  className="mt-8 w-full rounded-xl bg-white px-5 py-3 font-bold text-slate-950 transition hover:bg-slate-100"
+                  disabled={subscriptionLoading}
+                  className="mt-8 w-full rounded-xl bg-white px-5 py-3 font-bold text-slate-950 transition hover:bg-slate-100 disabled:opacity-60"
                 >
-                  Start Job Hunter →
+                  {subscriptionLoading
+                    ? "Processing..."
+                    : "Start Job Hunter →"}
                 </button>
-
               </div>
-
             </div>
-
           </div>
         </section>
 
         {/* FOOTER */}
         <footer className="border-t border-slate-200 bg-white">
-
           <div className="mx-auto max-w-7xl px-6 py-8 text-center">
-
-            <p className="font-extrabold text-slate-950">
-              ResumeAI
-            </p>
+            <p className="font-extrabold text-slate-950">ResumeAI</p>
 
             <p className="mt-2 text-sm text-slate-500">
               © 2026 ResumeAI. AI-powered job applications.
             </p>
-
           </div>
-
         </footer>
-
       </main>
     </>
   );
