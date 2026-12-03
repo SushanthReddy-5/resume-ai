@@ -184,6 +184,37 @@ export default function Home() {
   const [paymentLoading, setPaymentLoading] = useState(false);
   const [subscriptionLoading, setSubscriptionLoading] = useState(false);
 
+  // APPLICATION ACCESS
+  const [hasApplicationAccess, setHasApplicationAccess] = useState(false);
+  const [accessLoading, setAccessLoading] = useState(true);
+
+  // CHECK APPLICATION PURCHASE STATUS
+  async function refreshApplicationAccess(): Promise<boolean> {
+    try {
+      const response = await fetch("/api/payment/status", {
+        method: "GET",
+        cache: "no-store",
+      });
+
+      const data = await response.json();
+
+      const unlocked = response.ok && data.hasAccess === true;
+
+      setHasApplicationAccess(unlocked);
+
+      return unlocked;
+    } catch (error) {
+      console.error("Application access check failed:", error);
+
+      setHasApplicationAccess(false);
+
+      return false;
+    } finally {
+      setAccessLoading(false);
+    }
+  }
+
+  // AUTHENTICATION
   useEffect(() => {
     async function getUser() {
       const {
@@ -206,18 +237,38 @@ export default function Home() {
     return () => subscription.unsubscribe();
   }, []);
 
+  // AUTOMATICALLY CHECK PURCHASE STATUS
+  useEffect(() => {
+    if (authLoading) return;
+
+    if (!userEmail) {
+      setHasApplicationAccess(false);
+      setAccessLoading(false);
+      return;
+    }
+
+    setAccessLoading(true);
+
+    refreshApplicationAccess();
+  }, [userEmail, authLoading]);
+
   async function handleLogout() {
     await supabase.auth.signOut();
+
     setUserEmail(null);
+    setHasApplicationAccess(false);
+
     window.location.href = "/";
   }
 
   function handleFileChange(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0] || null;
+
     setResumeFile(file);
     setError("");
   }
 
+  // RESUME ANALYSIS
   async function analyzeResume() {
     if (!resumeFile) {
       setError("Please upload your resume first.");
@@ -235,6 +286,7 @@ export default function Home() {
 
     try {
       const formData = new FormData();
+
       formData.append("resume", resumeFile);
       formData.append("jobDescription", jobDescription);
 
@@ -259,8 +311,9 @@ export default function Home() {
     }
   }
 
+  // SINGLE APPLICATION PAYMENT
   async function unlockApplication() {
-    if (paymentLoading) return;
+    if (paymentLoading || accessLoading || hasApplicationAccess) return;
 
     try {
       if (!userEmail) {
@@ -271,12 +324,22 @@ export default function Home() {
 
       setPaymentLoading(true);
 
+      // CHECK EXISTING PURCHASE
+      const alreadyUnlocked = await refreshApplicationAccess();
+
+      if (alreadyUnlocked) {
+        alert("Your Single Application package is already unlocked!");
+        setPaymentLoading(false);
+        return;
+      }
+
       if (!(window as any).Razorpay) {
         throw new Error(
           "Razorpay is still loading. Please refresh and try again."
         );
       }
 
+      // CREATE ORDER
       const response = await fetch("/api/payment/create-order", {
         method: "POST",
       });
@@ -284,13 +347,16 @@ export default function Home() {
       const order = await response.json();
 
       if (!response.ok) {
-        throw new Error(order.error || "Unable to create payment order.");
+        throw new Error(
+          order.error || "Unable to create payment order."
+        );
       }
 
       if (!order.id || !order.key_id) {
         throw new Error("Invalid payment order returned by server.");
       }
 
+      // RAZORPAY CHECKOUT
       const options = {
         key: order.key_id,
         amount: order.amount,
@@ -307,6 +373,7 @@ export default function Home() {
           color: "#2563eb",
         },
 
+        // VERIFY PAYMENT ON SERVER
         handler: async function (payment: any) {
           try {
             const verifyResponse = await fetch("/api/payment/verify", {
@@ -329,11 +396,23 @@ export default function Home() {
               );
             }
 
-            alert("₹199 payment verified successfully! Your package is unlocked.");
+            // CHECK SUPABASE ACCESS AFTER VERIFICATION
+            const unlocked = await refreshApplicationAccess();
 
-            window.location.reload();
+            if (!unlocked) {
+              throw new Error(
+                "Payment was verified, but application access is not showing yet. Please refresh or contact support."
+              );
+            }
+
+            alert(
+              "Payment successful! Your Single Application package is now unlocked."
+            );
           } catch (verificationError) {
-            console.error("Payment verification error:", verificationError);
+            console.error(
+              "Payment verification error:",
+              verificationError
+            );
 
             alert(
               verificationError instanceof Error
@@ -342,12 +421,19 @@ export default function Home() {
             );
           } finally {
             setPaymentLoading(false);
+
+            // RESTORE PAGE SCROLL
+            document.body.style.overflow = "";
+            document.documentElement.style.overflow = "";
           }
         },
 
         modal: {
           ondismiss: function () {
             setPaymentLoading(false);
+
+            document.body.style.overflow = "";
+            document.documentElement.style.overflow = "";
           },
         },
       };
@@ -356,7 +442,11 @@ export default function Home() {
 
       razorpay.on("payment.failed", function (paymentError: any) {
         console.error("Razorpay payment failed:", paymentError);
+
         setPaymentLoading(false);
+
+        document.body.style.overflow = "";
+        document.documentElement.style.overflow = "";
 
         alert(
           paymentError?.error?.description ||
@@ -375,9 +465,13 @@ export default function Home() {
       );
 
       setPaymentLoading(false);
+
+      document.body.style.overflow = "";
+      document.documentElement.style.overflow = "";
     }
   }
 
+  // JOB HUNTER SUBSCRIPTION
   async function startJobHunter() {
     if (subscriptionLoading) return;
 
@@ -403,7 +497,9 @@ export default function Home() {
       const data = await response.json();
 
       if (!response.ok) {
-        throw new Error(data.error || "Unable to create subscription.");
+        throw new Error(
+          data.error || "Unable to create subscription."
+        );
       }
 
       if (!data.subscription_id || !data.key_id) {
@@ -427,7 +523,10 @@ export default function Home() {
         },
 
         handler: function (paymentResponse: any) {
-          console.log("Job Hunter authorization response:", paymentResponse);
+          console.log(
+            "Job Hunter authorization response:",
+            paymentResponse
+          );
 
           alert(
             "Razorpay received your subscription authorization. Job Hunter access is not activated yet because subscription server-side verification must be completed."
@@ -446,7 +545,11 @@ export default function Home() {
       const razorpay = new (window as any).Razorpay(options);
 
       razorpay.on("payment.failed", function (paymentError: any) {
-        console.error("Subscription payment failed:", paymentError);
+        console.error(
+          "Subscription payment failed:",
+          paymentError
+        );
+
         setSubscriptionLoading(false);
 
         alert(
@@ -868,12 +971,20 @@ export default function Home() {
 
                     <button
                       onClick={unlockApplication}
-                      disabled={paymentLoading}
-                      className="rounded-xl bg-blue-600 px-6 py-3.5 font-bold text-white shadow-lg shadow-blue-600/20 transition hover:bg-blue-700 disabled:opacity-60"
+                      disabled={
+                        paymentLoading ||
+                        accessLoading ||
+                        hasApplicationAccess
+                      }
+                      className="rounded-xl bg-blue-600 px-6 py-3.5 font-bold text-white shadow-lg shadow-blue-600/20 transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
                     >
-                      {paymentLoading
-                        ? "Processing..."
-                        : "Unlock Full Application →"}
+                      {accessLoading
+                        ? "Checking access..."
+                        : hasApplicationAccess
+                          ? "Application Unlocked ✓"
+                          : paymentLoading
+                            ? "Processing..."
+                            : "Unlock Full Application →"}
                     </button>
                   </div>
 
@@ -1021,16 +1132,28 @@ export default function Home() {
 
                 <button
                   onClick={unlockApplication}
-                  disabled={paymentLoading}
-                  className="mt-8 w-full rounded-xl bg-blue-600 px-5 py-3 font-bold text-white transition hover:bg-blue-700 disabled:opacity-60"
+                  disabled={
+                    paymentLoading ||
+                    accessLoading ||
+                    hasApplicationAccess
+                  }
+                  className="mt-8 w-full rounded-xl bg-blue-600 px-5 py-3 font-bold text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
                 >
-                  {paymentLoading ? "Processing..." : "Get Application →"}
+                  {accessLoading
+                    ? "Checking access..."
+                    : hasApplicationAccess
+                      ? "Application Unlocked ✓"
+                      : paymentLoading
+                        ? "Processing..."
+                        : "Get Application →"}
                 </button>
               </div>
 
               {/* JOB HUNTER */}
               <div className="rounded-2xl border border-slate-200 bg-slate-950 p-7 text-white shadow-xl">
-                <p className="text-sm font-bold text-blue-300">JOB HUNTER</p>
+                <p className="text-sm font-bold text-blue-300">
+                  JOB HUNTER
+                </p>
 
                 <div className="mt-3 flex items-baseline gap-2">
                   <span className="text-4xl font-extrabold">₹599</span>
