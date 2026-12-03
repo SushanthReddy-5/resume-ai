@@ -1,3 +1,20 @@
+
+                  Start analyzing your applications.
+                </p>
+
+                <div className="mt-7 space-y-3 text-sm text-slate-700">
+                  <p>✓ Resume analysis</p>
+                  <p>✓ ATS job match</p>
+                  <p>✓ Matching skills</p>
+                  <p>✓ Missing skills</p>
+                  <p>✓ ATS keywords</p>
+                  <p>✓ Tailored resume preview</p>
+                </div>
+
+                <a
+                  href="#analyzer"
+                  className="mt-8 block rounded-xl border border-slate-300 px-5 py-3 text-center font-bold text-slate-800 transition hover:bg-slate-50"
+                >
                   Start Free
                 </a>
 
@@ -110,4 +127,3 @@
       </main>
     </>
   );
-}
