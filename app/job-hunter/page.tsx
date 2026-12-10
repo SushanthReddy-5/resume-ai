@@ -1,0 +1,680 @@
+﻿"use client";
+
+import { useEffect, useState } from "react";
+import Link from "next/link";
+
+type Job = {
+  id: string;
+  title: string;
+  company: string;
+  location: string;
+  description: string;
+  url: string;
+  source: string;
+  jobType: string;
+  salary: string;
+  remote: boolean;
+  matchScore?: number;
+  matchReason?: string;
+  matchedSkills?: string[];
+  missingSkills?: string[];
+};
+
+type TrackedJob = Job & {
+  status: "Saved" | "Applied" | "Interview" | "Rejected" | "Offer";
+  savedAt: string;
+};
+
+const STATUSES = [
+  "Saved",
+  "Applied",
+  "Interview",
+  "Rejected",
+  "Offer",
+] as const;
+
+export default function JobHunterPage() {
+  const [loading, setLoading] = useState(true);
+  const [authorized, setAuthorized] = useState(false);
+
+  const [role, setRole] = useState("Cybersecurity Analyst");
+  const [location, setLocation] = useState("India");
+  const [type, setType] = useState("all");
+
+  const [jobs, setJobs] = useState<Job[]>([]);
+  const [tracked, setTracked] = useState<TrackedJob[]>([]);
+
+  const [searching, setSearching] = useState(false);
+  const [matching, setMatching] = useState(false);
+  const [searched, setSearched] = useState(false);
+  const [matched, setMatched] = useState(false);
+
+  const [error, setError] = useState("");
+  const [activeTab, setActiveTab] = useState<"search" | "tracker">(
+    "search"
+  );
+
+  useEffect(() => {
+    async function initialize() {
+      try {
+        const response = await fetch("/api/subscription/status", {
+          cache: "no-store",
+        });
+
+        const data = await response.json();
+
+        if (response.ok && data.hasAccess === true) {
+          setAuthorized(true);
+        } else {
+          window.location.href = "/";
+          return;
+        }
+      } catch {
+        window.location.href = "/";
+        return;
+      } finally {
+        setLoading(false);
+      }
+
+      try {
+        const existing = localStorage.getItem("jobhunter_tracker");
+
+        if (existing) {
+          setTracked(JSON.parse(existing));
+        }
+      } catch {
+        setTracked([]);
+      }
+    }
+
+    initialize();
+  }, []);
+
+  function saveTracker(updated: TrackedJob[]) {
+    setTracked(updated);
+    localStorage.setItem("jobhunter_tracker", JSON.stringify(updated));
+  }
+
+  async function searchJobs() {
+    if (!role.trim()) {
+      setError("Enter a job role.");
+      return;
+    }
+
+    setSearching(true);
+    setError("");
+    setSearched(false);
+    setMatched(false);
+    setJobs([]);
+
+    try {
+      const params = new URLSearchParams({
+        role: role.trim(),
+        location: location.trim(),
+        type,
+      });
+
+      const response = await fetch(
+        `/api/jobs/search?${params}`,
+        { cache: "no-store" }
+      );
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.error || "Job search failed.");
+      }
+
+      setJobs(data.jobs || []);
+      setSearched(true);
+
+      if (!data.jobs?.length) {
+        setError("No matching jobs found. Try another role or location.");
+      }
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Job search failed."
+      );
+    } finally {
+      setSearching(false);
+    }
+  }
+
+  async function matchJobs() {
+    const resumeText = localStorage.getItem("resumeai_resume_text");
+
+    if (!resumeText?.trim()) {
+      setError("Analyze your resume on the homepage first.");
+      return;
+    }
+
+    if (!jobs.length) {
+      setError("Search for jobs first.");
+      return;
+    }
+
+    setMatching(true);
+    setError("");
+
+    try {
+      const response = await fetch("/api/jobs/match", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ resumeText, jobs }),
+      });
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.error || "AI matching failed.");
+      }
+
+      setJobs(data.jobs || []);
+      setMatched(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "AI matching failed.");
+    } finally {
+      setMatching(false);
+    }
+  }
+
+  function addToTracker(job: Job) {
+    if (tracked.some((item) => item.id === job.id)) {
+      setError("This job is already in your tracker.");
+      return;
+    }
+
+    saveTracker([
+      {
+        ...job,
+        status: "Saved",
+        savedAt: new Date().toISOString(),
+      },
+      ...tracked,
+    ]);
+
+    setError("");
+  }
+
+  function updateStatus(id: string, status: TrackedJob["status"]) {
+    saveTracker(
+      tracked.map((job) =>
+        job.id === id ? { ...job, status } : job
+      )
+    );
+  }
+
+  function removeFromTracker(id: string) {
+    saveTracker(tracked.filter((job) => job.id !== id));
+  }
+
+  const isTracked = (id: string) =>
+    tracked.some((item) => item.id === id);
+
+  const counts = {
+    Saved: tracked.filter((job) => job.status === "Saved").length,
+    Applied: tracked.filter((job) => job.status === "Applied").length,
+    Interview: tracked.filter((job) => job.status === "Interview").length,
+    Rejected: tracked.filter((job) => job.status === "Rejected").length,
+    Offer: tracked.filter((job) => job.status === "Offer").length,
+  };
+
+  if (loading) {
+    return (
+      <main className="min-h-screen bg-[#080b14] flex items-center justify-center text-white">
+        Checking subscription...
+      </main>
+    );
+  }
+
+  if (!authorized) return null;
+
+  return (
+    <main className="min-h-screen bg-[#080b14] text-white">
+      <div className="max-w-6xl mx-auto px-5 py-10">
+        <Link href="/" className="text-gray-400 hover:text-white text-sm">
+          â† Back to ResumeAI
+        </Link>
+
+        <header className="mt-8 mb-8 flex flex-wrap justify-between gap-4">
+          <div>
+            <p className="text-sm text-blue-400 font-semibold">
+              RESUMEAI PREMIUM
+            </p>
+            <h1 className="text-4xl font-bold mt-2">Job Hunter</h1>
+            <p className="text-gray-400 mt-2">
+              Discover jobs and find your best career matches with AI.
+            </p>
+          </div>
+
+          <span className="rounded-full border border-green-500/30 bg-green-500/10 px-4 py-2 text-sm text-green-400 h-fit">
+            Job Hunter Active
+          </span>
+        </header>
+
+        <div className="grid grid-cols-2 md:grid-cols-5 gap-3 mb-8">
+          {STATUSES.map((status) => (
+            <div
+              key={status}
+              className="rounded-xl border border-white/10 bg-[#111827] p-4"
+            >
+              <p className="text-gray-400 text-sm">{status}</p>
+              <p className="text-2xl font-bold mt-2">
+                {counts[status]}
+              </p>
+            </div>
+          ))}
+        </div>
+
+        <div className="flex gap-3 border-b border-white/10 mb-7">
+          <button
+            onClick={() => {
+              setActiveTab("search");
+              setError("");
+            }}
+            className={`px-5 py-3 text-sm font-semibold border-b-2 ${
+              activeTab === "search"
+                ? "border-blue-500 text-blue-400"
+                : "border-transparent text-gray-400"
+            }`}
+          >
+            Find Jobs
+          </button>
+
+          <button
+            onClick={() => {
+              setActiveTab("tracker");
+              setError("");
+            }}
+            className={`px-5 py-3 text-sm font-semibold border-b-2 ${
+              activeTab === "tracker"
+                ? "border-blue-500 text-blue-400"
+                : "border-transparent text-gray-400"
+            }`}
+          >
+            Application Tracker ({tracked.length})
+          </button>
+        </div>
+
+        {error && (
+          <div className="rounded-lg border border-red-500/20 bg-red-500/10 p-4 text-red-300 mb-6">
+            {error}
+          </div>
+        )}
+
+        {activeTab === "search" && (
+          <>
+
+            <section className="rounded-2xl border border-white/10 bg-[#111827] p-6 mb-7">
+              <h2 className="text-xl font-semibold mb-5">
+                Search opportunities
+              </h2>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div>
+                  <label className="block text-sm text-gray-400 mb-2">
+                    Job role
+                  </label>
+                  <input
+                    value={role}
+                    onChange={(e) => setRole(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") searchJobs();
+                    }}
+                    placeholder="e.g. Python Developer"
+                    className="w-full rounded-lg border border-white/10 bg-[#080b14] px-4 py-3 text-white outline-none focus:border-blue-500"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-sm text-gray-400 mb-2">
+                    Location
+                  </label>
+                  <input
+                    value={location}
+                    onChange={(e) => setLocation(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") searchJobs();
+                    }}
+                    placeholder="e.g. Hyderabad, London"
+                    className="w-full rounded-lg border border-white/10 bg-[#080b14] px-4 py-3 text-white outline-none focus:border-blue-500"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-sm text-gray-400 mb-2">
+                    Workplace
+                  </label>
+                  <select
+                    value={type}
+                    onChange={(e) => setType(e.target.value)}
+                    className="w-full rounded-lg border border-white/10 bg-[#080b14] px-4 py-3 text-white outline-none focus:border-blue-500"
+                  >
+                    <option value="all">All types</option>
+                    <option value="remote">Remote</option>
+                    <option value="hybrid">Hybrid</option>
+                    <option value="onsite">On-site</option>
+                  </select>
+                </div>
+              </div>
+
+              <button
+                onClick={searchJobs}
+                disabled={searching || matching}
+                className="mt-5 rounded-lg bg-blue-600 px-7 py-3 font-semibold hover:bg-blue-500 disabled:opacity-50"
+              >
+                {searching ? "Searching jobs..." : "Search Jobs"}
+              </button>
+            </section>
+
+            {searched && jobs.length > 0 && (
+              <section className="rounded-2xl border border-blue-500/20 bg-blue-500/5 p-5 mb-7">
+                <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+                  <div>
+                    <h2 className="font-semibold text-lg">
+                      AI Resume Matching
+                    </h2>
+                    <p className="text-sm text-gray-400 mt-1">
+                      Compare your resume against the discovered jobs and rank them by compatibility.
+                    </p>
+                  </div>
+
+                  <button
+                    onClick={matchJobs}
+                    disabled={matching || searching}
+                    className="rounded-lg bg-purple-600 px-6 py-3 font-semibold hover:bg-purple-500 disabled:opacity-50"
+                  >
+                    {matching
+                      ? "AI is analyzing jobs..."
+                      : matched
+                        ? "Match Again"
+                        : "âœ¦ Match Jobs with AI"}
+                  </button>
+                </div>
+              </section>
+            )}
+
+            {matching && (
+              <div className="text-center py-12 text-gray-400">
+                AI is comparing your resume with job requirements...
+              </div>
+            )}
+
+            {searched && !matching && (
+              <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
+                <h2 className="text-xl font-semibold">
+                  {matched ? "AI-ranked job matches" : "Search results"} (
+                  {jobs.length})
+                </h2>
+
+                {matched && (
+                  <span className="text-sm text-green-400">
+                    Ranked by resume compatibility
+                  </span>
+                )}
+              </div>
+            )}
+
+            <div className="space-y-4">
+              {jobs.map((job) => (
+                <article
+                  key={job.id}
+                  className="rounded-xl border border-white/10 bg-[#111827] p-5"
+                >
+                  <div className="flex flex-col md:flex-row md:items-start md:justify-between gap-4">
+                    <div className="flex-1 min-w-0">
+                      <div className="flex flex-wrap items-center gap-3">
+                        <h3 className="text-lg font-semibold">
+                          {job.title}
+                        </h3>
+
+                        {typeof job.matchScore === "number" && (
+                          <span
+                            className={`rounded-full px-3 py-1 text-sm font-bold ${
+                              job.matchScore >= 75
+                                ? "bg-green-500/15 text-green-400"
+                                : job.matchScore >= 50
+                                  ? "bg-yellow-500/15 text-yellow-400"
+                                  : "bg-red-500/15 text-red-400"
+                            }`}
+                          >
+                            {job.matchScore}% Match
+                          </span>
+                        )}
+                      </div>
+
+                      <p className="text-blue-400 mt-1">
+                        {job.company || "Company not specified"}
+                      </p>
+
+                      <div className="flex flex-wrap gap-2 mt-3 text-xs text-gray-300">
+                        <span className="rounded-full bg-white/10 px-3 py-1">
+                          {job.location || "Location not specified"}
+                        </span>
+
+                        {job.jobType && (
+                          <span className="rounded-full bg-white/10 px-3 py-1">
+                            {job.jobType}
+                          </span>
+                        )}
+
+                        {job.salary && (
+                          <span className="rounded-full bg-white/10 px-3 py-1">
+                            {job.salary}
+                          </span>
+                        )}
+
+                        <span className="rounded-full bg-white/10 px-3 py-1">
+                          {job.source}
+                        </span>
+                      </div>
+
+                      {job.matchReason && (
+                        <div className="mt-4 rounded-lg border border-white/10 bg-[#080b14] p-4">
+                          <p className="text-sm font-semibold text-white">
+                            AI Match Analysis
+                          </p>
+                          <p className="text-sm text-gray-300 mt-2 leading-6">
+                            {job.matchReason}
+                          </p>
+
+                          {job.matchedSkills?.length ? (
+                            <div className="mt-3">
+                              <p className="text-xs text-green-400 mb-2">
+                                Matching skills
+                              </p>
+                              <div className="flex flex-wrap gap-2">
+                                {job.matchedSkills.map((skill, index) => (
+                                  <span
+                                    key={`${skill}-${index}`}
+                                    className="rounded-full bg-green-500/10 px-3 py-1 text-xs text-green-300"
+                                  >
+                                    {skill}
+                                  </span>
+                                ))}
+                              </div>
+                            </div>
+                          ) : null}
+
+                          {job.missingSkills?.length ? (
+                            <div className="mt-3">
+                              <p className="text-xs text-yellow-400 mb-2">
+                                Skills to improve
+                              </p>
+                              <div className="flex flex-wrap gap-2">
+                                {job.missingSkills.map((skill, index) => (
+                                  <span
+                                    key={`${skill}-${index}`}
+                                    className="rounded-full bg-yellow-500/10 px-3 py-1 text-xs text-yellow-300"
+                                  >
+                                    {skill}
+                                  </span>
+                                ))}
+                              </div>
+                            </div>
+                          ) : null}
+                        </div>
+                      )}
+
+                      {job.description && (
+                        <p className="text-sm text-gray-400 mt-4 leading-6">
+                          {job.description.slice(0, 450)}
+                          {job.description.length > 450 ? "..." : ""}
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="flex md:flex-col gap-2 shrink-0">
+                      <button
+                        onClick={() => addToTracker(job)}
+                        disabled={isTracked(job.id)}
+                        className="rounded-lg border border-blue-500/40 px-4 py-2 text-sm text-blue-400 hover:bg-blue-500/10 disabled:border-green-500/30 disabled:text-green-400 disabled:cursor-not-allowed"
+                      >
+                        {isTracked(job.id) ? "Saved" : "ï¼‹ Track Job"}
+                      </button>
+
+                      {job.url && (
+                        <a
+                          href={job.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="rounded-lg bg-blue-600 px-4 py-2 text-center text-sm font-semibold hover:bg-blue-500"
+                        >
+                          Apply Now â†—
+                        </a>
+                      )}
+                    </div>
+                  </div>
+                </article>
+              ))}
+            </div>
+
+            {!searched && !searching && (
+              <div className="text-center py-14 rounded-xl border border-dashed border-white/10">
+                <h3 className="text-lg font-semibold">
+                  Find your next opportunity
+                </h3>
+                <p className="text-gray-400 text-sm mt-2">
+                  Analyze your resume on the homepage, enter a role and location, and discover jobs matched to your skills.
+                </p>
+              </div>
+            )}
+          </>
+        )}
+
+        {activeTab === "tracker" && (
+          <section>
+            <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
+              <div>
+                <h2 className="text-2xl font-bold">
+                  Application Tracker
+                </h2>
+                <p className="text-sm text-gray-400 mt-1">
+                  Manage your saved jobs and application progress.
+                </p>
+              </div>
+
+              <button
+                onClick={() => setActiveTab("search")}
+                className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold hover:bg-blue-500"
+              >
+                + Find Jobs
+              </button>
+            </div>
+
+            {tracked.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-white/10 py-16 text-center">
+                <h3 className="text-lg font-semibold">
+                  No tracked applications yet
+                </h3>
+                <p className="text-sm text-gray-400 mt-2">
+                  Search for jobs and select Track Job to add them here.
+                </p>
+                <button
+                  onClick={() => setActiveTab("search")}
+                  className="mt-5 rounded-lg bg-blue-600 px-5 py-2.5 text-sm font-semibold hover:bg-blue-500"
+                >
+                  Search Jobs
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-4">
+                {tracked.map((job) => (
+                  <article
+                    key={job.id}
+                    className="rounded-xl border border-white/10 bg-[#111827] p-5"
+                  >
+                    <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+                      <div className="flex-1">
+                        <h3 className="font-semibold text-lg">
+                          {job.title}
+                        </h3>
+                        <p className="text-blue-400 mt-1">
+                          {job.company || "Company not specified"}
+                        </p>
+                        <p className="text-sm text-gray-400 mt-2">
+                          {job.location} Â· {job.source}
+                        </p>
+
+                        {typeof job.matchScore === "number" && (
+                          <p className="text-sm text-green-400 mt-2">
+                            AI Match: {job.matchScore}%
+                          </p>
+                        )}
+
+                        <p className="text-xs text-gray-500 mt-2">
+                          Added: {new Date(job.savedAt).toLocaleDateString()}
+                        </p>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <select
+                          value={job.status}
+                          onChange={(e) =>
+                            updateStatus(
+                              job.id,
+                              e.target.value as TrackedJob["status"]
+                            )
+                          }
+                          className="rounded-lg border border-white/10 bg-[#080b14] px-3 py-2 text-sm text-white outline-none focus:border-blue-500"
+                        >
+                          {STATUSES.map((status) => (
+                            <option key={status} value={status}>
+                              {status}
+                            </option>
+                          ))}
+                        </select>
+
+                        {job.url && (
+                          <a
+                            href={job.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold hover:bg-blue-500"
+                          >
+                            View Job â†—
+                          </a>
+                        )}
+
+                        <button
+                          onClick={() => removeFromTracker(job.id)}
+                          className="rounded-lg border border-red-500/30 px-3 py-2 text-sm text-red-400 hover:bg-red-500/10"
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            )}
+          </section>
+        )}
+
+        <footer className="border-t border-white/10 mt-12 pt-5 text-center text-xs text-gray-500">
+          ResumeAI Job Hunter Â· Application data is currently saved in this browser.
+        </footer>
+      </div>
+    </main>
+  );
+}

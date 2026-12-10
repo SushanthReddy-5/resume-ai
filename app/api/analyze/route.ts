@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+﻿import { NextResponse } from "next/server";
 import PDFParser from "pdf2json";
 import mammoth from "mammoth";
 import ollama from "ollama";
@@ -171,7 +171,7 @@ function normalize(text: string): string {
   return text
     .toLowerCase()
     .replace(/[\u0000-\u001f]/g, " ")
-    .replace(/[–—−]/g, "-")
+    .replace(/[â€“â€”âˆ’]/g, "-")
     .replace(/\s+/g, " ")
     .trim();
 }
@@ -871,7 +871,8 @@ export async function POST(
       );
 
     return NextResponse.json({
-      atsScore: analysis.score,
+      resumeText: resumeTextRaw,
+    atsScore: analysis.score,
 
       matchingSkills:
         analysis.matchingSkills,
@@ -913,3 +914,4 @@ export async function POST(
     );
   }
 }
+

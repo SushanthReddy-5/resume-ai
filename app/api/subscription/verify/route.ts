@@ -44,26 +44,25 @@ export async function POST(request: NextRequest) {
 
     if (!secret || !keyId) {
       return NextResponse.json(
-        { error: "Payment configuration missing." },
+        { error: "Razorpay configuration missing." },
         { status: 500 }
       );
     }
 
-    // Correct Razorpay subscription signature order
     const expectedSignature = crypto
       .createHmac("sha256", secret)
       .update(`${razorpay_payment_id}|${razorpay_subscription_id}`)
       .digest("hex");
 
-    const receivedBuffer = Buffer.from(razorpay_signature, "hex");
-    const expectedBuffer = Buffer.from(expectedSignature, "hex");
+    const received = Buffer.from(razorpay_signature, "hex");
+    const expected = Buffer.from(expectedSignature, "hex");
 
     if (
-      receivedBuffer.length !== expectedBuffer.length ||
-      !crypto.timingSafeEqual(receivedBuffer, expectedBuffer)
+      received.length !== expected.length ||
+      !crypto.timingSafeEqual(received, expected)
     ) {
       return NextResponse.json(
-        { error: "Invalid subscription signature." },
+        { error: "Invalid payment signature." },
         { status: 400 }
       );
     }
@@ -80,48 +79,69 @@ export async function POST(request: NextRequest) {
 
     if (
       payment.status !== "captured" ||
-      payment.amount !== 59900 ||
       payment.currency !== "INR" ||
+      payment.amount !== 59900 ||
       subscription.id !== razorpay_subscription_id ||
       subscription.plan_id !== "plan_U6Mhp8ZVcW3EAD" ||
       subscription.notes?.user_id !== user.id ||
-      subscription.notes?.product !== "resumeai_job_hunter" ||
-      !["active", "authenticated"].includes(subscription.status)
+      subscription.notes?.product !== "resumeai_job_hunter"
     ) {
       return NextResponse.json(
         {
-          error: "Subscription payment could not be verified.",
-          subscription_status: subscription.status,
+          error: "Payment verification failed.",
           payment_status: payment.status,
+          subscription_status: subscription.status,
         },
         { status: 400 }
       );
     }
 
-    // Update the subscription record
-    const { error: subscriptionError } = await supabase
+    // Save or update the subscription record.
+    const subscriptionRecord = {
+      user_id: user.id,
+      razorpay_subscription_id,
+      status: subscription.status,
+      paid_count: subscription.paid_count || 0,
+      total_count: subscription.total_count || 1200,
+      current_start: subscription.current_start || null,
+      current_end: subscription.current_end || null,
+      updated_at: new Date().toISOString(),
+    };
+
+    const { data: existing, error: lookupError } = await supabase
       .from("job_hunter_subscriptions")
-      .update({
-        status: subscription.status,
-        paid_count: subscription.paid_count || 0,
-        total_count: subscription.total_count || 1200,
-        current_start: subscription.current_start || null,
-        current_end: subscription.current_end || null,
-        updated_at: new Date().toISOString(),
-      })
+      .select("razorpay_subscription_id")
       .eq("user_id", user.id)
-      .eq("razorpay_subscription_id", razorpay_subscription_id);
+      .eq("razorpay_subscription_id", razorpay_subscription_id)
+      .maybeSingle();
 
-    if (subscriptionError) {
-      console.error("SUBSCRIPTION UPDATE ERROR:", subscriptionError);
-
+    if (lookupError) {
+      console.error("SUBSCRIPTION LOOKUP ERROR:", lookupError);
       return NextResponse.json(
-        { error: "Unable to save subscription status." },
+        { error: lookupError.message },
         { status: 500 }
       );
     }
 
-    // Grant Job Hunter access
+    const subscriptionWrite = existing
+      ? await supabase
+          .from("job_hunter_subscriptions")
+          .update(subscriptionRecord)
+          .eq("user_id", user.id)
+          .eq("razorpay_subscription_id", razorpay_subscription_id)
+      : await supabase
+          .from("job_hunter_subscriptions")
+          .insert(subscriptionRecord);
+
+    if (subscriptionWrite.error) {
+      console.error("SUBSCRIPTION SAVE ERROR:", subscriptionWrite.error);
+      return NextResponse.json(
+        { error: subscriptionWrite.error.message },
+        { status: 500 }
+      );
+    }
+
+    // Grant Job Hunter access.
     const { error: entitlementError } = await supabase
       .from("user_entitlements")
       .upsert(
@@ -136,10 +156,9 @@ export async function POST(request: NextRequest) {
       );
 
     if (entitlementError) {
-      console.error("JOB HUNTER ENTITLEMENT ERROR:", entitlementError);
-
+      console.error("ENTITLEMENT SAVE ERROR:", entitlementError);
       return NextResponse.json(
-        { error: "Payment verified, but Job Hunter access could not be saved." },
+        { error: entitlementError.message },
         { status: 500 }
       );
     }
@@ -147,7 +166,6 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({
       success: true,
       hasAccess: true,
-      subscription_status: subscription.status,
       message: "Job Hunter successfully activated.",
     });
   } catch (error: any) {
