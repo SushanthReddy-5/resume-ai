@@ -1,7 +1,9 @@
+import { requireJobHunter } from "../../../../lib/job-hunter-access";
+import { generateAI } from "../../../../lib/ai";
 import { NextRequest, NextResponse } from "next/server";
 
 export const runtime = "nodejs";
-export const maxDuration = 60;
+export const maxDuration = 120;
 export const dynamic = "force-dynamic";
 
 type Job = {
@@ -30,6 +32,12 @@ function parseJson(text: string): any {
 }
 
 export async function POST(request: NextRequest) {
+  const access = await requireJobHunter();
+
+  if (access.response) {
+    return access.response;
+  }
+
   try {
     const body = await request.json();
     const resumeText = String(body.resumeText || "").trim();
@@ -93,25 +101,13 @@ Return ONLY valid JSON:
 Score from 0 to 100. Include one result for every job.
 `;
 
-      const aiResponse = await fetch("http://localhost:11434/api/generate", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          model: "qwen2.5:7b",
-          prompt,
-          stream: false,
-          format: "json",
-          options: { temperature: 0.1 },
-        }),
-        signal: AbortSignal.timeout(55000),
+      const aiText = await generateAI({
+        prompt,
+        json: true,
+        temperature: 0.1,
       });
 
-      if (!aiResponse.ok) {
-        throw new Error("Ollama could not process the job matches.");
-      }
-
-      const aiData = await aiResponse.json();
-      const parsed = parseJson(aiData.response || "");
+      const parsed = parseJson(aiText);
       const matches = Array.isArray(parsed.matches) ? parsed.matches : [];
 
       for (const match of matches) {

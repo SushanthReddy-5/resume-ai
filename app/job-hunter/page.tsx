@@ -1,7 +1,8 @@
-﻿"use client";
+"use client";
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import CareerStudio from "./components/CareerStudio";
 
 type Job = {
   id: string;
@@ -37,8 +38,8 @@ export default function JobHunterPage() {
   const [loading, setLoading] = useState(true);
   const [authorized, setAuthorized] = useState(false);
 
-  const [role, setRole] = useState("Cybersecurity Analyst");
-  const [location, setLocation] = useState("India");
+  const [role, setRole] = useState("");
+  const [location, setLocation] = useState("");
   const [type, setType] = useState("all");
 
   const [jobs, setJobs] = useState<Job[]>([]);
@@ -50,7 +51,7 @@ export default function JobHunterPage() {
   const [matched, setMatched] = useState(false);
 
   const [error, setError] = useState("");
-  const [activeTab, setActiveTab] = useState<"search" | "tracker">(
+  const [activeTab, setActiveTab] = useState<"search" | "tracker" | "assistant" | "application" | "interview" | "development">(
     "search"
   );
 
@@ -95,8 +96,71 @@ export default function JobHunterPage() {
     localStorage.setItem("jobhunter_tracker", JSON.stringify(updated));
   }
 
-  async function searchJobs() {
-    if (!role.trim()) {
+  const [naturalQuery, setNaturalQuery] = useState("");
+  const [understanding, setUnderstanding] = useState(false);
+  const [searchDetails, setSearchDetails] = useState("");
+
+  async function smartSearch() {
+    if (!naturalQuery.trim() || understanding) return;
+
+    setUnderstanding(true);
+    setError("");
+    setSearchDetails("");
+
+    try {
+      const response = await fetch("/api/career/assistant", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "search",
+          message: naturalQuery,
+        }),
+      });
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.error || "Unable to understand search.");
+      }
+
+      const requirements = data.requirements;
+
+      if (!requirements?.role || requirements.clarification) {
+        throw new Error(
+          requirements?.clarification || "Please specify a job role."
+        );
+      }
+
+      const nextRole = String(requirements.role);
+      const nextLocation = String(requirements.location || "");
+
+      const nextType = ["all", "remote", "hybrid", "onsite"]
+        .includes(requirements.workplace)
+        ? requirements.workplace
+        : "all";
+
+      setRole(nextRole);
+      setLocation(nextLocation);
+      setType(nextType);
+
+      setSearchDetails(
+        [
+          requirements.employmentType,
+          requirements.experience,
+          ...(Array.isArray(requirements.skills) ? requirements.skills : []),
+        ].filter(Boolean).join(" | ")
+      );
+
+      await searchJobs(nextRole, nextLocation, nextType);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "AI search failed.");
+    } finally {
+      setUnderstanding(false);
+    }
+  }
+
+  async function searchJobs(searchRole = role, searchLocation = location, searchType = type) {
+    if (!searchRole.trim()) {
       setError("Enter a job role.");
       return;
     }
@@ -109,9 +173,9 @@ export default function JobHunterPage() {
 
     try {
       const params = new URLSearchParams({
-        role: role.trim(),
-        location: location.trim(),
-        type,
+        role: searchRole.trim(),
+        location: searchLocation.trim(),
+        type: searchType,
       });
 
       const response = await fetch(
@@ -233,7 +297,7 @@ export default function JobHunterPage() {
     <main className="min-h-screen bg-[#080b14] text-white">
       <div className="max-w-6xl mx-auto px-5 py-10">
         <Link href="/" className="text-gray-400 hover:text-white text-sm">
-          â† Back to ResumeAI
+          &#8592; Back to ResumeAI
         </Link>
 
         <header className="mt-8 mb-8 flex flex-wrap justify-between gap-4">
@@ -266,35 +330,39 @@ export default function JobHunterPage() {
           ))}
         </div>
 
-        <div className="flex gap-3 border-b border-white/10 mb-7">
-          <button
-            onClick={() => {
-              setActiveTab("search");
-              setError("");
-            }}
-            className={`px-5 py-3 text-sm font-semibold border-b-2 ${
-              activeTab === "search"
-                ? "border-blue-500 text-blue-400"
-                : "border-transparent text-gray-400"
-            }`}
-          >
-            Find Jobs
-          </button>
+                <nav className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3 mb-8">
+          {([
+            ["search", "Job Discovery"],
+            ["assistant", "AI Assistant"],
+            ["application", "Application Studio"],
+            ["interview", "Interview Studio"],
+            ["development", "Career Development"],
+            ["tracker", "Application Tracker"],
+          ] as const).map(([tab, label]) => (
+            <button
+              key={tab}
+              onClick={() => {
+                setActiveTab(tab);
+                setError("");
+              }}
+              className={`rounded-xl border p-4 text-sm font-semibold ${
+                activeTab === tab
+                  ? "border-blue-500 bg-blue-600/20 text-blue-300"
+                  : "border-white/10 bg-[#111827] text-gray-300"
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </nav>
 
-          <button
-            onClick={() => {
-              setActiveTab("tracker");
-              setError("");
-            }}
-            className={`px-5 py-3 text-sm font-semibold border-b-2 ${
-              activeTab === "tracker"
-                ? "border-blue-500 text-blue-400"
-                : "border-transparent text-gray-400"
-            }`}
-          >
-            Application Tracker ({tracked.length})
-          </button>
-        </div>
+        {(activeTab === "assistant" ||
+          activeTab === "application" ||
+          activeTab === "interview" ||
+          activeTab === "development") && (
+          <CareerStudio key={activeTab} mode={activeTab} />
+        )}
+
 
         {error && (
           <div className="rounded-lg border border-red-500/20 bg-red-500/10 p-4 text-red-300 mb-6">
@@ -305,7 +373,38 @@ export default function JobHunterPage() {
         {activeTab === "search" && (
           <>
 
-            <section className="rounded-2xl border border-white/10 bg-[#111827] p-6 mb-7">
+                        <section className="rounded-2xl border border-blue-500/30 bg-gradient-to-br from-blue-950/60 to-[#111827] p-6 mb-7">
+              <h2 className="text-2xl font-bold">Find jobs with AI</h2>
+
+              <p className="text-gray-400 text-sm mt-2">
+                Describe your ideal job in natural language.
+              </p>
+
+              <textarea
+                value={naturalQuery}
+                onChange={e => setNaturalQuery(e.target.value)}
+                placeholder="Find remote accounting internships in India, or mechanical engineering jobs in Germany..."
+                rows={3}
+                className="mt-4 w-full rounded-xl border border-white/10 bg-[#080b14] p-4 outline-none focus:border-blue-500"
+              />
+
+              <button
+                onClick={smartSearch}
+                disabled={understanding || searching || matching || !naturalQuery.trim()}
+                className="mt-3 rounded-lg bg-blue-600 px-6 py-3 font-semibold disabled:opacity-50"
+              >
+                {understanding ? "AI is finding opportunities..." : "Search with AI"}
+              </button>
+
+              {searchDetails && (
+                <p className="mt-3 text-xs text-gray-400">
+                  Additional preferences detected: {searchDetails}.
+                  These preferences are not yet enforced as filters.
+                </p>
+              )}
+            </section>
+
+<section className="rounded-2xl border border-white/10 bg-[#111827] p-6 mb-7">
               <h2 className="text-xl font-semibold mb-5">
                 Search opportunities
               </h2>
@@ -359,7 +458,7 @@ export default function JobHunterPage() {
               </div>
 
               <button
-                onClick={searchJobs}
+                onClick={() => searchJobs()}
                 disabled={searching || matching}
                 className="mt-5 rounded-lg bg-blue-600 px-7 py-3 font-semibold hover:bg-blue-500 disabled:opacity-50"
               >
@@ -388,7 +487,7 @@ export default function JobHunterPage() {
                       ? "AI is analyzing jobs..."
                       : matched
                         ? "Match Again"
-                        : "âœ¦ Match Jobs with AI"}
+                        : "\u2726 Match Jobs with AI"}
                   </button>
                 </div>
               </section>
@@ -530,7 +629,7 @@ export default function JobHunterPage() {
                         disabled={isTracked(job.id)}
                         className="rounded-lg border border-blue-500/40 px-4 py-2 text-sm text-blue-400 hover:bg-blue-500/10 disabled:border-green-500/30 disabled:text-green-400 disabled:cursor-not-allowed"
                       >
-                        {isTracked(job.id) ? "Saved" : "ï¼‹ Track Job"}
+                        {isTracked(job.id) ? "Saved" : "+ Track Job"}
                       </button>
 
                       {job.url && (
@@ -540,7 +639,7 @@ export default function JobHunterPage() {
                           rel="noopener noreferrer"
                           className="rounded-lg bg-blue-600 px-4 py-2 text-center text-sm font-semibold hover:bg-blue-500"
                         >
-                          Apply Now â†—
+                          Apply Now
                         </a>
                       )}
                     </div>
@@ -613,7 +712,7 @@ export default function JobHunterPage() {
                           {job.company || "Company not specified"}
                         </p>
                         <p className="text-sm text-gray-400 mt-2">
-                          {job.location} Â· {job.source}
+                          {job.location} &#183; {job.source}
                         </p>
 
                         {typeof job.matchScore === "number" && (
@@ -652,7 +751,7 @@ export default function JobHunterPage() {
                             rel="noopener noreferrer"
                             className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold hover:bg-blue-500"
                           >
-                            View Job â†—
+                            View Job
                           </a>
                         )}
 
@@ -672,7 +771,7 @@ export default function JobHunterPage() {
         )}
 
         <footer className="border-t border-white/10 mt-12 pt-5 text-center text-xs text-gray-500">
-          ResumeAI Job Hunter Â· Application data is currently saved in this browser.
+          ResumeAI Job Hunter &#183; Application data is currently saved in this browser.
         </footer>
       </div>
     </main>

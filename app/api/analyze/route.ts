@@ -1,7 +1,8 @@
-﻿import { NextResponse } from "next/server";
+import { calculateUniversalScore } from "../../../lib/universal-ats";
+import { NextResponse } from "next/server";
 import PDFParser from "pdf2json";
 import mammoth from "mammoth";
-import ollama from "ollama";
+import { generateAI } from "../../../lib/ai";
 
 export const runtime = "nodejs";
 
@@ -416,18 +417,13 @@ Current summary:
 ${summary}
 `;
 
-    const response = await ollama.chat({
-      model: "qwen2.5:7b",
-      messages: [
-        {
-          role: "user",
-          content: prompt,
-        },
-      ],
+    const response = await generateAI({
+      prompt,
+      temperature: 0.2,
     });
 
     const improved =
-      response.message?.content?.trim();
+      response.trim();
 
     if (!improved) {
       return summary;
@@ -579,7 +575,7 @@ async function createTailoredResume(
 
   try {
     const prompt = `
-Create an ATS-friendly tailored cybersecurity resume using ONLY information supported by the original resume.
+Create an ATS-friendly tailored professional resume using ONLY information supported by the original resume.
 
 STRICT RULES:
 1. Never invent experience.
@@ -628,37 +624,16 @@ Only education appearing in the original resume.
 Return ONLY the resume content.
 `;
 
-    const response = await ollama.chat({
-      model: "qwen2.5:7b",
-      messages: [
-        {
-          role: "user",
-          content: prompt,
-        },
-      ],
+    const response = await generateAI({
+      prompt,
+      temperature: 0.2,
     });
 
     const aiResume =
-      response.message?.content?.trim();
+      response.trim();
 
     if (!aiResume) {
-      return `
-PROFESSIONAL SUMMARY
-
-${improvedSummary}
-
-SKILLS
-
-${matchingSkills.join(", ")}
-
-CERTIFICATIONS
-
-${
-  matchingSkills.includes("CEH")
-    ? "Certified Ethical Hacker (CEH)"
-    : ""
-}
-`.trim();
+      return resumeText;
     }
 
     return aiResume
@@ -667,23 +642,7 @@ ${
       .replace(/\n{3,}/g, "\n\n")
       .trim();
   } catch {
-    return `
-PROFESSIONAL SUMMARY
-
-${improvedSummary}
-
-SKILLS
-
-${matchingSkills.join(", ")}
-
-CERTIFICATIONS
-
-${
-  matchingSkills.includes("CEH")
-    ? "Certified Ethical Hacker (CEH)"
-    : ""
-}
-`.trim();
+    return resumeText;
   }
 }
 
@@ -856,11 +815,7 @@ export async function POST(
       );
     }
 
-    const analysis =
-      calculateScore(
-        resumeText,
-        jdText
-      );
+    const analysis = await calculateUniversalScore(resumeTextRaw, jd);
 
     const tailoredResume =
       await createTailoredResume(
@@ -890,12 +845,12 @@ export async function POST(
 
       metadata: {
         scoring:
-          "deterministic evidence-based",
+          "AI-extracted requirements with weighted keyword matching",
 
-        scoreStable: true,
+        scoreStable: false,
 
         aiUsedFor:
-          "truthful wording improvement only",
+          "requirement extraction and truthful wording improvement",
       },
     });
   } catch (error: any) {

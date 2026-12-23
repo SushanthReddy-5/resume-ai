@@ -1,7 +1,9 @@
-﻿import { NextRequest, NextResponse } from "next/server";
+import { requireJobHunter } from "../../../../lib/job-hunter-access";
+import { generateJSON } from "../../../../lib/ai";
+import { NextRequest, NextResponse } from "next/server";
 
 export const dynamic = "force-dynamic";
-export const maxDuration = 60;
+export const maxDuration = 90;
 
 type Job = {
   id: string;
@@ -27,38 +29,26 @@ const norm = (v: string) =>
 
 async function expandRole(role: string): Promise<string[]> {
   try {
-    const response = await fetch("http://localhost:11434/api/generate", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        model: "qwen2.5:7b",
-        stream: false,
-        format: "json",
-        prompt: `You are a job search query expansion engine.
-
-User requested job role: "${role}"
-
-Generate up to 5 alternative search queries that find genuinely relevant vacancies.
+    const parsed = await generateJSON<{ queries: string[] }>({
+      prompt: `Generate equivalent professional job titles for: ${JSON.stringify(role)}.
 
 Rules:
-- Include the original role.
-- Include equivalent job titles and common industry terminology.
-- Include relevant specializations only when genuinely equivalent.
-- Do not include unrelated careers.
-- Do not invent skills or certifications.
-- Return JSON only:
-{"queries":["query1","query2"]}`,
-      }),
-      signal: AbortSignal.timeout(30000),
+- Support every profession and industry.
+- Preserve experience and employment requirements.
+- Return only genuinely equivalent job titles.
+- Avoid ambiguous abbreviations.
+- Do not add jobs, vacancies, openings or positions.
+- Return JSON: {"queries":["title1","title2"]}`,
+      temperature: 0.1,
     });
 
-    if (!response.ok) return [role];
+    const alternatives = Array.isArray(parsed.queries)
+      ? parsed.queries.map(clean).filter(Boolean)
+      : [];
 
-    const data = await response.json();
-    const parsed = JSON.parse(data.response || "{}");
-    const queries = Array.isArray(parsed.queries) ? parsed.queries : [];
-
-    return [...new Set([role, ...queries.map(clean).filter(Boolean)])].slice(0, 5);
+    return [...new Set([role, ...alternatives])]
+      .filter(q => q === role || norm(q).length >= 3)
+      .slice(0, 5);
   } catch {
     return [role];
   }
@@ -69,15 +59,29 @@ function roleRelevance(job: Job, role: string): boolean {
   const title = norm(job.title);
   const description = norm(job.description);
 
-  if (title.includes(requested)) return true;
+  if (!requested) return false;
 
-  const terms = requested.split(" ").filter((w) => w.length > 1);
+  const containsPhrase = (text: string, phrase: string) =>
+    (` ${text} `).includes(` ${phrase} `);
 
-  if (terms.length && terms.every((w) => title.includes(w))) {
+  if (containsPhrase(title, requested)) {
     return true;
   }
 
-  return terms.length > 0 && terms.every((w) => description.includes(w));
+  const terms = requested.split(" ").filter(Boolean);
+
+  if (
+    terms.length > 1 &&
+    terms.every((word) => containsPhrase(title, word))
+  ) {
+    return true;
+  }
+
+  if (requested.length < 3) {
+    return false;
+  }
+
+  return containsPhrase(description, requested);
 }
 
 /**
@@ -85,30 +89,25 @@ function roleRelevance(job: Job, role: string): boolean {
  * Uses AI so locations are not restricted to a hardcoded city list.
  */
 async function getCountryForLocation(location: string): Promise<string> {
-  if (!location || ["india", "anywhere", "worldwide"].includes(norm(location))) {
-    return norm(location);
+  if (
+    !location ||
+    ["anywhere", "worldwide", "global", "any location",
+     "all countries"].includes(norm(location))
+  ) {
+    return "";
   }
 
   try {
-    const response = await fetch("http://localhost:11434/api/generate", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        model: "qwen2.5:7b",
-        stream: false,
-        format: "json",
-        prompt: `Identify the country for this location: "${location}".
-Return only JSON: {"country":"country name"}.
-If the location is a country, return that country.
-If uncertain, return {"country":""}.`,
-      }),
-      signal: AbortSignal.timeout(15000),
+    const parsed = await generateJSON<{ country: string }>({
+      prompt: `Identify the country containing this location:
+${JSON.stringify(location)}
+
+Support all countries, cities, towns and regions worldwide.
+Return the standard English country name.
+If ambiguous or uncertain, return an empty string.
+Return JSON only: {"country":"country name"}`,
+      temperature: 0,
     });
-
-    if (!response.ok) return "";
-
-    const data = await response.json();
-    const parsed = JSON.parse(data.response || "{}");
 
     return norm(clean(parsed.country));
   } catch {
@@ -116,40 +115,98 @@ If uncertain, return {"country":""}.`,
   }
 }
 
+function relevanceScore(
+  job: Job,
+  role: string,
+  queries: string[]
+): number {
+  const title = norm(job.title);
+  const description = norm(job.description);
+  const requested = norm(role);
+
+  let score = 0;
+
+  if (title === requested) {
+    score += 100;
+  } else if (title.includes(requested)) {
+    score += 80;
+  }
+
+  let alternativeScore = 0;
+
+  for (const query of queries) {
+    const q = norm(query);
+
+    if (!q || q === requested) continue;
+
+    if (title === q) {
+      alternativeScore = Math.max(alternativeScore, 70);
+    } else if (title.includes(q)) {
+      alternativeScore = Math.max(alternativeScore, 50);
+    }
+  }
+
+  score += alternativeScore;
+
+  const words = requested.split(" ").filter(
+    (word) => word.length > 1
+  );
+
+  for (const word of words) {
+    if (title.includes(word)) score += 10;
+    if (description.includes(word)) score += 2;
+  }
+
+  return score;
+}
 function locationMatches(
   job: Job,
   requested: string,
   country: string
 ): boolean {
-  const target = norm(requested);
+  const normalizeLocation = (value: string) =>
+    value
+      .normalize("NFKD")
+      .replace(/\p{M}/gu, "")
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}]+/gu, " ")
+      .trim();
 
-  if (!target || ["anywhere", "worldwide"].includes(target)) {
+  const target = normalizeLocation(requested);
+  const actual = normalizeLocation(job.location || "");
+  const nation = normalizeLocation(country || "");
+
+  const worldwide = [
+    "anywhere",
+    "worldwide",
+    "global",
+    "any location",
+    "all countries",
+    "world wide"
+  ];
+
+  if (!target || worldwide.includes(target)) {
     return true;
   }
 
-  const location = norm(job.location);
+  if (!actual) return false;
 
-  if (location.includes(target)) {
+  const contains = (text: string, phrase: string) =>
+    Boolean(phrase) &&
+    (` ${text} `).includes(` ${phrase} `);
+
+  if (contains(actual, target)) {
     return true;
   }
 
-  // Remote jobs available throughout the requested country.
-  if (
-    job.remote &&
-    country &&
-    location.includes(country)
-  ) {
-    return true;
-  }
+  if (job.remote) {
+    if (worldwide.includes(actual)) {
+      return true;
+    }
 
-  // Remote jobs available globally.
-  if (
-    job.remote &&
-    /worldwide|anywhere|global|all countries|work from anywhere/i.test(
-      job.location
-    )
-  ) {
-    return true;
+    if (nation && actual === nation) {
+      return true;
+    }
   }
 
   return false;
@@ -167,6 +224,12 @@ function typeMatches(job: Job, type: string): boolean {
 }
 
 export async function GET(request: NextRequest) {
+  const access = await requireJobHunter();
+
+  if (access.response) {
+    return access.response;
+  }
+
   const params = request.nextUrl.searchParams;
 
   const role = (params.get("role") || "").trim();
@@ -180,14 +243,16 @@ export async function GET(request: NextRequest) {
     );
   }
 
-  const country = await getCountryForLocation(location);
+  const [country, queries] = await Promise.all([getCountryForLocation(location), expandRole(role)]);
 
   const city =
-    ["india", "anywhere", "worldwide"].includes(norm(location))
+    !location ||
+    ["anywhere", "worldwide", "global", "any location", "all countries"].includes(norm(location)) ||
+    (country && norm(location) === norm(country))
       ? ""
       : location;
 
-  const queries = await expandRole(role);
+  
 
   const headers = {
     Accept: "application/json",
@@ -239,6 +304,126 @@ export async function GET(request: NextRequest) {
   }
 
   const tasks: Promise<void>[] = [];
+
+  // JSearch international job provider
+  if (process.env.RAPIDAPI_KEY) {
+    tasks.push(
+      (async () => {
+        try {
+          const host = "jsearch.p.rapidapi.com";
+
+          const unrestricted =
+            !location ||
+            ["anywhere", "worldwide", "global",
+             "any location", "all countries"].includes(norm(location));
+
+          const regions = new Intl.DisplayNames(
+            ["en"], { type: "region" }
+          );
+
+          let countryCode = "";
+
+          for (let a = 65; a <= 90; a++) {
+            for (let b = 65; b <= 90; b++) {
+              const code = String.fromCharCode(a, b);
+
+              if (
+                country &&
+                norm(regions.of(code) || "") === norm(country)
+              ) {
+                countryCode = code.toLowerCase();
+                break;
+              }
+            }
+
+            if (countryCode) break;
+          }
+
+          if (unrestricted || !countryCode) {
+            providerStatus["JSearch"] =
+              "Skipped: no specific country resolved";
+            return;
+          }
+
+          const searchQuery = `${role} in ${location}`;
+
+          const searchParams = new URLSearchParams({
+            query: searchQuery,
+            country: countryCode,
+            num_pages: "1",
+            date_posted: "all",
+          });
+
+          if (type === "remote") {
+            searchParams.set("work_from_home", "true");
+          }
+
+          const response = await fetch(
+            `https://${host}/search-v2?${searchParams}`,
+            {
+              headers: {
+                Accept: "application/json",
+                "X-RapidAPI-Key": process.env.RAPIDAPI_KEY!,
+                "X-RapidAPI-Host": host,
+              },
+              cache: "no-store",
+              signal: AbortSignal.timeout(40000),
+            }
+          );
+
+          if (!response.ok) {
+            providerStatus["JSearch"] =
+              `HTTP ${response.status}`;
+            return;
+          }
+
+          const data = await response.json();
+
+          if (data.status !== "OK") {
+            providerStatus["JSearch"] = "API response error";
+            return;
+          }
+
+          providerStatus["JSearch"] = "Connected";
+
+          for (const item of data?.data?.jobs || []) {
+            const code = clean(item.job_country);
+
+            const countryName = /^[a-z]{2}$/i.test(code)
+              ? regions.of(code.toUpperCase()) || code
+              : code;
+
+            jobs.push({
+              id: `jsearch-${item.job_id}`,
+              title: clean(item.job_title),
+              company: clean(item.employer_name),
+              location: [
+                clean(item.job_city),
+                clean(item.job_state),
+                countryName,
+              ].filter(Boolean).join(", "),
+              description: clean(item.job_description),
+              url: clean(item.job_apply_link),
+              source: "JSearch",
+              jobType: clean(item.job_employment_type),
+              salary: [
+                clean(item.job_min_salary),
+                clean(item.job_max_salary),
+                clean(item.job_salary_currency),
+                clean(item.job_salary_period),
+              ].filter(Boolean).join(" "),
+              remote: item.job_is_remote === true,
+            });
+          }
+        } catch {
+          providerStatus["JSearch"] =
+            "Connection failed or timed out";
+        }
+      })()
+    );
+  } else {
+    providerStatus["JSearch"] = "Not configured";
+  }
 
   // Arbeitnow
   tasks.push(
@@ -368,17 +553,44 @@ export async function GET(request: NextRequest) {
 
   const filtered = unique.filter(
     (job) =>
-      roleRelevance(job, role) &&
+      queries.some((query) => (norm(query) === norm(role) || norm(query).length >= 3) && roleRelevance(job, query)) &&
       locationMatches(job, location, country) &&
       typeMatches(job, type)
   );
 
   return NextResponse.json({
-    jobs: filtered.slice(0, 100),
+    jobs: filtered
+      .sort(
+        (a, b) =>
+          relevanceScore(b, role, queries) -
+          relevanceScore(a, role, queries)
+      )
+      .slice(0, 100),
     total: filtered.length,
     queries,
     sources: [...new Set(filtered.map((job) => job.source))],
     providerStatus,
+    diagnostics: {
+      totalRetrieved: jobs.length,
+      afterDeduplication: unique.length,
+      roleMatches: unique.filter((job) =>
+        queries.some((query) => (norm(query) === norm(role) || norm(query).length >= 3) && roleRelevance(job, query))
+      ).length,
+      locationMatches: unique.filter((job) =>
+        locationMatches(job, location, country)
+      ).length,
+      workplaceMatches: unique.filter((job) =>
+        typeMatches(job, type)
+      ).length,
+      finalMatches: filtered.length,
+      providerCounts: jobs.reduce<Record<string, number>>(
+        (counts, job) => {
+          counts[job.source] = (counts[job.source] || 0) + 1;
+          return counts;
+        },
+        {}
+      ),
+    },
     search: {
       role,
       location,
