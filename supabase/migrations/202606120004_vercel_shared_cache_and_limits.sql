@@ -7,6 +7,9 @@ CREATE TABLE IF NOT EXISTS public.job_search_cache (
 );
 ALTER TABLE public.job_search_cache ENABLE ROW LEVEL SECURITY;
 CREATE INDEX IF NOT EXISTS job_search_cache_expiry_idx ON public.job_search_cache (expires_at);
+-- RLS intentionally has no user policies for this server-only cache. The
+-- service role still needs SQL privileges in addition to its RLS bypass.
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.job_search_cache TO service_role;
 
 CREATE TABLE IF NOT EXISTS public.api_rate_limits (
   bucket_key text PRIMARY KEY,
