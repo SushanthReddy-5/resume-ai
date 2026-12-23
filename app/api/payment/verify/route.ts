@@ -1,8 +1,12 @@
 
 import { NextResponse } from "next/server";
 import Razorpay from "razorpay";
-import { createHmac, timingSafeEqual } from "crypto";
+import { isCapturedPayment, verifyRazorpayHmac } from "../../../../lib/payment-security";
 import { createClient } from "../../../../utils/supabase/server";
+import { createAdminClient } from "../../../../utils/supabase/admin";
+import { takeRateLimit } from "../../../../lib/rate-limit";
+
+export const runtime = "nodejs";
 
 export async function POST(request: Request) {
   try {
@@ -20,6 +24,10 @@ export async function POST(request: Request) {
         { status: 401 }
       );
     }
+
+    const quota = await takeRateLimit(`payment-verify:${user.id}`, 10, 60_000);
+    if (process.env.VERCEL === "1" && !quota.shared) return NextResponse.json({ error: "Payment verification protection is temporarily unavailable." }, { status: 503 });
+    if (!quota.allowed) return NextResponse.json({ error: "Too many verification attempts." }, { status: 429, headers: { "Retry-After": String(quota.retryAfterSeconds) } });
 
     const key_id = process.env.RAZORPAY_KEY_ID;
     const key_secret = process.env.RAZORPAY_KEY_SECRET;
@@ -49,17 +57,7 @@ export async function POST(request: Request) {
     }
 
     // Verify payment signature
-    const expectedSignature = createHmac("sha256", key_secret)
-      .update(`${razorpay_order_id}|${razorpay_payment_id}`)
-      .digest("hex");
-
-    const expected = Buffer.from(expectedSignature);
-    const received = Buffer.from(razorpay_signature);
-
-    if (
-      expected.length !== received.length ||
-      !timingSafeEqual(expected, received)
-    ) {
+    if (!verifyRazorpayHmac(`${razorpay_order_id}|${razorpay_payment_id}`, razorpay_signature, key_secret)) {
       return NextResponse.json(
         { error: "Invalid payment signature." },
         { status: 400 }
@@ -72,16 +70,28 @@ export async function POST(request: Request) {
     const payment = await razorpay.payments.fetch(razorpay_payment_id);
     const order = await razorpay.orders.fetch(razorpay_order_id);
 
-    if (
-      payment.status !== "captured" ||
-      payment.order_id !== razorpay_order_id ||
-      payment.amount !== 19900 ||
-      payment.currency !== "INR"
-    ) {
+    if (!isCapturedPayment(payment, 19900, razorpay_order_id) || order.notes?.product !== "single_application") {
       return NextResponse.json(
         { error: "Payment is not successfully captured." },
         { status: 400 }
       );
+    }
+
+    const admin = createAdminClient();
+    const { data: priorPurchase, error: priorPurchaseError } = await admin
+      .from("purchases")
+      .select("user_id, status")
+      .eq("razorpay_payment_id", razorpay_payment_id)
+      .maybeSingle();
+
+    if (priorPurchaseError) {
+      return NextResponse.json({ error: "Unable to verify payment record." }, { status: 503 });
+    }
+    if (priorPurchase) {
+      if (priorPurchase.user_id !== user.id || priorPurchase.status !== "verified") {
+        return NextResponse.json({ error: "Payment is already associated with another or incomplete record." }, { status: 409 });
+      }
+      return NextResponse.json({ success: true, message: "Payment was already verified." });
     }
 
     // Confirm order belongs to logged-in user
@@ -97,7 +107,7 @@ export async function POST(request: Request) {
     }
 
     // Save verified purchase in Supabase
-    const { error: insertError } = await supabase
+    const { error: insertError } = await admin
       .from("purchases")
       .insert({
         user_id: user.id,

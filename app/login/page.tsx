@@ -7,6 +7,8 @@ import React, {
   useState,
 } from "react";
 import { createClient } from "../../utils/supabase/client";
+import { useRouter } from "next/navigation";
+import { loadRazorpayCheckout, type RazorpayPayment } from "../../lib/razorpay-client";
 type AnalysisResult = {
   atsScore: number;
   matchingSkills: string[];
@@ -180,22 +182,11 @@ function ResumeContent({ resume }: { resume: string }) {
 }
 
 async function loadRazorpay() {
-  if ((window as any).Razorpay) return true;
-
-  return new Promise<boolean>((resolve) => {
-    const script = document.createElement("script");
-
-    script.src =
-      "https://checkout.razorpay.com/v1/checkout.js";
-
-    script.onload = () => resolve(true);
-    script.onerror = () => resolve(false);
-
-    document.body.appendChild(script);
-  });
+  return loadRazorpayCheckout();
 }
 
 export default function Home() {
+  const router = useRouter();
   const [resumeFile, setResumeFile] = useState<File | null>(null);
   const [jobDescription, setJobDescription] = useState("");
   const [result, setResult] =
@@ -236,7 +227,7 @@ export default function Home() {
   async function handleLogout() {
     await supabase.auth.signOut();
     setUserEmail(null);
-    window.location.href = "/";
+    router.push("/");
   }
 
   function handleFileChange(
@@ -296,7 +287,7 @@ export default function Home() {
     try {
       if (!userEmail) {
         alert("Please log in before purchasing.");
-        window.location.href = "/login";
+        router.push("/login");
         return;
       }
 
@@ -338,7 +329,7 @@ export default function Home() {
           color: "#2563eb",
         },
 
-        handler: async (payment: any) => {
+        handler: async (payment: RazorpayPayment) => {
           try {
             // Correct verification endpoint:
             // app/api/payment/route.ts
@@ -379,9 +370,9 @@ export default function Home() {
         },
       };
 
-      const checkout = new (window as any).Razorpay(
-        options
-      );
+      const Razorpay = window.Razorpay;
+      if (!Razorpay) throw new Error("Unable to load Razorpay checkout.");
+      const checkout = new Razorpay(options);
 
       checkout.open();
 

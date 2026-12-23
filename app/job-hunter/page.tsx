@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import CareerStudio from "./components/CareerStudio";
 
 type Job = {
@@ -22,8 +23,13 @@ type Job = {
 };
 
 type TrackedJob = Job & {
+  recordId: string;
   status: "Saved" | "Applied" | "Interview" | "Rejected" | "Offer";
   savedAt: string;
+  notes?: string;
+  interviewAt?: string;
+  reminderAt?: string;
+  offerDetails?: string;
 };
 
 const STATUSES = [
@@ -35,15 +41,26 @@ const STATUSES = [
 ] as const;
 
 export default function JobHunterPage() {
+  const router = useRouter();
   const [loading, setLoading] = useState(true);
   const [authorized, setAuthorized] = useState(false);
 
   const [role, setRole] = useState("");
   const [location, setLocation] = useState("");
   const [type, setType] = useState("all");
+  const [employment, setEmployment] = useState("");
+  const [experience, setExperience] = useState("");
+  const [salaryMin, setSalaryMin] = useState("");
+  const [salaryMax, setSalaryMax] = useState("");
+  const [resultPage, setResultPage] = useState(1);
+  const [resultTotal, setResultTotal] = useState(0);
+  const [resultHasMore, setResultHasMore] = useState(false);
 
   const [jobs, setJobs] = useState<Job[]>([]);
   const [tracked, setTracked] = useState<TrackedJob[]>([]);
+  const [trackerLoading, setTrackerLoading] = useState(false);
+  const [remindersEnabled, setRemindersEnabled] = useState(false);
+  const alertedReminders = useRef(new Set<string>());
 
   const [searching, setSearching] = useState(false);
   const [matching, setMatching] = useState(false);
@@ -67,33 +84,74 @@ export default function JobHunterPage() {
         if (response.ok && data.hasAccess === true) {
           setAuthorized(true);
         } else {
-          window.location.href = "/";
+          router.push("/");
           return;
         }
       } catch {
-        window.location.href = "/";
+        router.push("/");
         return;
       } finally {
         setLoading(false);
       }
 
-      try {
-        const existing = localStorage.getItem("jobhunter_tracker");
-
-        if (existing) {
-          setTracked(JSON.parse(existing));
-        }
-      } catch {
-        setTracked([]);
-      }
+      const trackerResponse = await fetch("/api/job-hunter/applications", { cache: "no-store" });
+      const trackerData = await trackerResponse.json();
+      if (trackerResponse.ok) setTracked(Array.isArray(trackerData.applications) ? trackerData.applications : []);
+      else setError(trackerData.error || "Could not load your application tracker.");
     }
 
     initialize();
-  }, []);
+  }, [router]);
 
-  function saveTracker(updated: TrackedJob[]) {
-    setTracked(updated);
-    localStorage.setItem("jobhunter_tracker", JSON.stringify(updated));
+  useEffect(() => {
+    if (!remindersEnabled || typeof window === "undefined" || !("Notification" in window) || Notification.permission !== "granted") return;
+    const check = () => {
+      const now = Date.now();
+      for (const application of tracked) {
+        if (!application.reminderAt || !application.recordId) continue;
+        const reminderTime = new Date(application.reminderAt).getTime();
+        if (!Number.isFinite(reminderTime) || reminderTime > now || alertedReminders.current.has(application.recordId)) continue;
+        alertedReminders.current.add(application.recordId);
+        new Notification("ResumeAI follow-up reminder", {
+          body: `${application.title} · ${application.company || "Company"}`,
+          tag: `resumeai-${application.recordId}`,
+        });
+      }
+    };
+    check();
+    const interval = window.setInterval(check, 30_000);
+    return () => window.clearInterval(interval);
+  }, [remindersEnabled, tracked]);
+
+  async function enableBrowserReminders() {
+    if (!("Notification" in window)) {
+      setError("This browser does not support desktop notifications. Reminder dates remain visible in the tracker.");
+      return;
+    }
+    const permission = Notification.permission === "default" ? await Notification.requestPermission() : Notification.permission;
+    if (permission === "granted") {
+      setRemindersEnabled(true);
+      setError("");
+    } else {
+      setError("Browser notifications are blocked. You can still review reminder dates in the tracker.");
+    }
+  }
+
+  async function saveTrackerRequest(path: string, init: RequestInit) {
+    setTrackerLoading(true);
+    try {
+      const response = await fetch(path, init);
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Could not save application.");
+      const refreshed = await fetch("/api/job-hunter/applications", { cache: "no-store" });
+      const refreshedData = await refreshed.json();
+      if (refreshed.ok) setTracked(refreshedData.applications || []);
+      setError("");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save application.");
+    } finally {
+      setTrackerLoading(false);
+    }
   }
 
   const [naturalQuery, setNaturalQuery] = useState("");
@@ -138,10 +196,23 @@ export default function JobHunterPage() {
         .includes(requirements.workplace)
         ? requirements.workplace
         : "all";
+      const employmentMap: Record<string, string> = {
+        "full time": "full_time", "full-time": "full_time", full_time: "full_time",
+        "part time": "part_time", "part-time": "part_time", part_time: "part_time",
+        contract: "contract", internship: "internship",
+      };
+      const nextEmployment = employmentMap[String(requirements.employmentType || "").toLowerCase()] || "";
+      const nextExperience = String(requirements.experience || "");
+      const nextSalaryMin = String(requirements.salaryMin || "");
+      const nextSalaryMax = String(requirements.salaryMax || "");
 
       setRole(nextRole);
       setLocation(nextLocation);
       setType(nextType);
+      setEmployment(nextEmployment);
+      setExperience(nextExperience);
+      setSalaryMin(nextSalaryMin);
+      setSalaryMax(nextSalaryMax);
 
       setSearchDetails(
         [
@@ -151,7 +222,12 @@ export default function JobHunterPage() {
         ].filter(Boolean).join(" | ")
       );
 
-      await searchJobs(nextRole, nextLocation, nextType);
+      await searchJobs(nextRole, nextLocation, nextType, 1, {
+        employment: nextEmployment,
+        experience: nextExperience,
+        salaryMin: nextSalaryMin,
+        salaryMax: nextSalaryMax,
+      });
     } catch (err) {
       setError(err instanceof Error ? err.message : "AI search failed.");
     } finally {
@@ -159,7 +235,7 @@ export default function JobHunterPage() {
     }
   }
 
-  async function searchJobs(searchRole = role, searchLocation = location, searchType = type) {
+  async function searchJobs(searchRole = role, searchLocation = location, searchType = type, page = 1, filterOverrides?: { employment: string; experience: string; salaryMin: string; salaryMax: string }) {
     if (!searchRole.trim()) {
       setError("Enter a job role.");
       return;
@@ -176,6 +252,11 @@ export default function JobHunterPage() {
         role: searchRole.trim(),
         location: searchLocation.trim(),
         type: searchType,
+        employment: filterOverrides?.employment ?? employment,
+        experience: filterOverrides?.experience ?? experience,
+        salaryMin: filterOverrides?.salaryMin ?? salaryMin,
+        salaryMax: filterOverrides?.salaryMax ?? salaryMax,
+        page: String(page),
       });
 
       const response = await fetch(
@@ -190,6 +271,9 @@ export default function JobHunterPage() {
       }
 
       setJobs(data.jobs || []);
+      setResultPage(data.page || page);
+      setResultTotal(data.total || 0);
+      setResultHasMore(data.hasMore === true);
       setSearched(true);
 
       if (!data.jobs?.length) {
@@ -248,28 +332,69 @@ export default function JobHunterPage() {
       return;
     }
 
-    saveTracker([
-      {
-        ...job,
-        status: "Saved",
-        savedAt: new Date().toISOString(),
-      },
-      ...tracked,
-    ]);
-
-    setError("");
+    void saveTrackerRequest("/api/job-hunter/applications", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ job, status: "Saved" }),
+    });
   }
 
   function updateStatus(id: string, status: TrackedJob["status"]) {
-    saveTracker(
-      tracked.map((job) =>
-        job.id === id ? { ...job, status } : job
-      )
-    );
+    void saveTrackerRequest("/api/job-hunter/applications", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id, status }),
+    });
+  }
+
+  function updateApplication(id: string, field: "notes" | "interviewAt" | "reminderAt" | "offerDetails", value: string) {
+    void saveTrackerRequest("/api/job-hunter/applications", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id, [field]: value }),
+    });
   }
 
   function removeFromTracker(id: string) {
-    saveTracker(tracked.filter((job) => job.id !== id));
+    void saveTrackerRequest("/api/job-hunter/applications", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id, delete: true }),
+    });
+  }
+
+  async function importLegacyTracker() {
+    let legacy: TrackedJob[];
+    try {
+      legacy = JSON.parse(localStorage.getItem("jobhunter_tracker") || "[]");
+      if (!Array.isArray(legacy) || legacy.length === 0) {
+        setError("No browser-saved applications were found.");
+        return;
+      }
+    } catch {
+      setError("The browser-saved application data could not be read.");
+      return;
+    }
+    if (!window.confirm(`Import ${legacy.length} browser-saved applications into this signed-in account? Existing browser data will be kept.`)) return;
+    setTrackerLoading(true);
+    try {
+      for (const item of legacy.slice(0, 500)) {
+        const response = await fetch("/api/job-hunter/applications", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ job: item, status: item.status, savedAt: item.savedAt }),
+        });
+        if (!response.ok) throw new Error("Some records could not be imported. Review the tracker before retrying.");
+      }
+      const response = await fetch("/api/job-hunter/applications", { cache: "no-store" });
+      const data = await response.json();
+      if (response.ok) setTracked(data.applications || []);
+      setError("");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Import failed.");
+    } finally {
+      setTrackerLoading(false);
+    }
   }
 
   const isTracked = (id: string) =>
@@ -282,6 +407,10 @@ export default function JobHunterPage() {
     Rejected: tracked.filter((job) => job.status === "Rejected").length,
     Offer: tracked.filter((job) => job.status === "Offer").length,
   };
+  const companyCards = Array.from(new Map(jobs.filter(job => job.company.trim()).map(job => {
+    const key = job.company.trim().toLowerCase();
+    return [key, { name: job.company.trim(), listings: jobs.filter(item => item.company.trim().toLowerCase() === key) }];
+  })).values());
 
   if (loading) {
     return (
@@ -457,6 +586,23 @@ export default function JobHunterPage() {
                 </div>
               </div>
 
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mt-4">
+                <label className="text-sm text-gray-400">Employment type
+                  <select value={employment} onChange={e => setEmployment(e.target.value)} className="mt-2 w-full rounded-lg border border-white/10 bg-[#080b14] px-3 py-3 text-white">
+                    <option value="">Any</option><option value="full_time">Full-time</option><option value="part_time">Part-time</option><option value="contract">Contract</option><option value="internship">Internship</option>
+                  </select>
+                </label>
+                <label className="text-sm text-gray-400">Experience keywords
+                  <input value={experience} onChange={e => setExperience(e.target.value)} placeholder="e.g. entry level" className="mt-2 w-full rounded-lg border border-white/10 bg-[#080b14] px-3 py-3 text-white" />
+                </label>
+                <label className="text-sm text-gray-400">Minimum salary (listing currency)
+                  <input type="number" min="0" value={salaryMin} onChange={e => setSalaryMin(e.target.value)} className="mt-2 w-full rounded-lg border border-white/10 bg-[#080b14] px-3 py-3 text-white" />
+                </label>
+                <label className="text-sm text-gray-400">Maximum salary (listing currency)
+                  <input type="number" min="0" value={salaryMax} onChange={e => setSalaryMax(e.target.value)} className="mt-2 w-full rounded-lg border border-white/10 bg-[#080b14] px-3 py-3 text-white" />
+                </label>
+              </div>
+
               <button
                 onClick={() => searchJobs()}
                 disabled={searching || matching}
@@ -499,11 +645,34 @@ export default function JobHunterPage() {
               </div>
             )}
 
+            {searched && companyCards.length > 0 && (
+              <section className="mb-6 rounded-2xl border border-white/10 bg-[#111827] p-5" aria-label="Companies in job search results">
+                <div className="mb-3 flex flex-wrap items-end justify-between gap-2">
+                  <div>
+                    <h2 className="text-lg font-semibold">Company explorer</h2>
+                    <p className="mt-1 text-xs text-gray-400">Company names and open roles are supplied by the listed job providers; they are not independently verified by ResumeAI.</p>
+                  </div>
+                  <span className="text-xs text-gray-500">{companyCards.length} companies in current results</span>
+                </div>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                  {companyCards.slice(0, 12).map(company => (
+                    <div key={company.name.toLowerCase()} className="rounded-xl border border-white/10 bg-[#080b14] p-4">
+                      <h3 className="font-semibold">{company.name}</h3>
+                      <p className="mt-1 text-xs text-gray-400">{company.listings.length} listing{company.listings.length === 1 ? "" : "s"} · {[...new Set(company.listings.map(job => job.source))].join(", ")}</p>
+                      <ul className="mt-3 space-y-1 text-sm text-gray-300">
+                        {company.listings.slice(0, 3).map(job => <li key={job.id}>{job.title}</li>)}
+                      </ul>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
+
             {searched && !matching && (
               <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
                 <h2 className="text-xl font-semibold">
                   {matched ? "AI-ranked job matches" : "Search results"} (
-                  {jobs.length})
+                  {resultTotal})
                 </h2>
 
                 {matched && (
@@ -648,6 +817,14 @@ export default function JobHunterPage() {
               ))}
             </div>
 
+            {searched && (resultPage > 1 || resultHasMore) && (
+              <div className="mt-6 flex items-center justify-center gap-4">
+                <button disabled={resultPage <= 1 || searching} onClick={() => searchJobs(role, location, type, resultPage - 1)} className="rounded-lg border border-white/10 px-4 py-2 disabled:opacity-40">Previous</button>
+                <span className="text-sm text-gray-400">Page {resultPage}</span>
+                <button disabled={!resultHasMore || searching} onClick={() => searchJobs(role, location, type, resultPage + 1)} className="rounded-lg border border-white/10 px-4 py-2 disabled:opacity-40">Next</button>
+              </div>
+            )}
+
             {!searched && !searching && (
               <div className="text-center py-14 rounded-xl border border-dashed border-white/10">
                 <h3 className="text-lg font-semibold">
@@ -673,6 +850,19 @@ export default function JobHunterPage() {
                 </p>
               </div>
 
+              <button
+                disabled={trackerLoading}
+                onClick={importLegacyTracker}
+                className="rounded-lg border border-white/10 px-4 py-2 text-sm font-semibold disabled:opacity-50"
+              >
+                Import browser data
+              </button>
+              <button
+                onClick={enableBrowserReminders}
+                className="rounded-lg border border-amber-400/30 px-4 py-2 text-sm font-semibold text-amber-200"
+              >
+                {remindersEnabled ? "Browser reminders on" : "Enable browser reminders"}
+              </button>
               <button
                 onClick={() => setActiveTab("search")}
                 className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold hover:bg-blue-500"
@@ -700,7 +890,7 @@ export default function JobHunterPage() {
               <div className="space-y-4">
                 {tracked.map((job) => (
                   <article
-                    key={job.id}
+                    key={job.recordId}
                     className="rounded-xl border border-white/10 bg-[#111827] p-5"
                   >
                     <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
@@ -724,6 +914,9 @@ export default function JobHunterPage() {
                         <p className="text-xs text-gray-500 mt-2">
                           Added: {new Date(job.savedAt).toLocaleDateString()}
                         </p>
+                        {job.reminderAt && new Date(job.reminderAt).getTime() > Date.now() && (
+                          <p className="mt-2 text-sm text-amber-300">Follow-up reminder: {new Date(job.reminderAt).toLocaleString()}</p>
+                        )}
                       </div>
 
                       <div className="flex flex-wrap items-center gap-2">
@@ -731,7 +924,7 @@ export default function JobHunterPage() {
                           value={job.status}
                           onChange={(e) =>
                             updateStatus(
-                              job.id,
+                              job.recordId,
                               e.target.value as TrackedJob["status"]
                             )
                           }
@@ -756,13 +949,30 @@ export default function JobHunterPage() {
                         )}
 
                         <button
-                          onClick={() => removeFromTracker(job.id)}
+                          onClick={() => removeFromTracker(job.recordId)}
                           className="rounded-lg border border-red-500/30 px-3 py-2 text-sm text-red-400 hover:bg-red-500/10"
                         >
                           Remove
                         </button>
                       </div>
                     </div>
+                    <details className="mt-4 border-t border-white/10 pt-4">
+                      <summary className="cursor-pointer text-sm font-medium text-gray-300">Notes, interview schedule and offer details</summary>
+                      <div className="mt-4 grid grid-cols-1 md:grid-cols-2 gap-3">
+                        <label className="text-xs text-gray-400">Interview date
+                          <input type="datetime-local" defaultValue={job.interviewAt || ""} onBlur={e => updateApplication(job.recordId, "interviewAt", e.target.value)} className="mt-1 w-full rounded-lg bg-[#080b14] p-3 text-sm text-white" />
+                        </label>
+                        <label className="text-xs text-gray-400">Follow-up reminder
+                          <input type="datetime-local" defaultValue={job.reminderAt || ""} onBlur={e => updateApplication(job.recordId, "reminderAt", e.target.value)} className="mt-1 w-full rounded-lg bg-[#080b14] p-3 text-sm text-white" />
+                        </label>
+                        <label className="text-xs text-gray-400">Application notes
+                          <textarea defaultValue={job.notes || ""} onBlur={e => updateApplication(job.recordId, "notes", e.target.value)} rows={3} className="mt-1 w-full rounded-lg bg-[#080b14] p-3 text-sm text-white" />
+                        </label>
+                        <label className="text-xs text-gray-400">Offer details for comparison
+                          <textarea defaultValue={job.offerDetails || ""} onBlur={e => updateApplication(job.recordId, "offerDetails", e.target.value)} rows={3} placeholder="Compensation, benefits, location, deadline…" className="mt-1 w-full rounded-lg bg-[#080b14] p-3 text-sm text-white" />
+                        </label>
+                      </div>
+                    </details>
                   </article>
                 ))}
               </div>
@@ -771,7 +981,7 @@ export default function JobHunterPage() {
         )}
 
         <footer className="border-t border-white/10 mt-12 pt-5 text-center text-xs text-gray-500">
-          ResumeAI Job Hunter &#183; Application data is currently saved in this browser.
+          ResumeAI Job Hunter &#183; Applications are saved to your signed-in account.
         </footer>
       </div>
     </main>

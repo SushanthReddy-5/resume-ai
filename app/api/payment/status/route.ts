@@ -34,7 +34,20 @@ export async function GET() {
       );
     }
 
-    const hasAccess = purchases.length > 0;
+    const { data: entitlement, error: entitlementError } = await supabase
+      .from("user_entitlements")
+      .select("status")
+      .eq("user_id", user.id)
+      .eq("product", "single_application")
+      .maybeSingle();
+
+    if (entitlementError) {
+      console.error("Application entitlement status error:", entitlementError);
+    }
+
+    // Supports both the purchase ledger and the entitlement written by the
+    // current checkout flow, including accounts created by either flow.
+    const hasAccess = purchases.length > 0 || entitlement?.status === "active";
 
     return NextResponse.json({
       hasAccess,

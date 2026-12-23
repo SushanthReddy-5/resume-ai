@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import Razorpay from "razorpay";
-import crypto from "crypto";
+import { isCapturedPayment, verifyRazorpayHmac } from "../../../../lib/payment-security";
 import { createClient } from "@/utils/supabase/server";
+import { takeRateLimit } from "../../../../lib/rate-limit";
+import { createAdminClient } from "../../../../utils/supabase/admin";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -21,6 +23,10 @@ export async function POST(request: NextRequest) {
         { status: 401 }
       );
     }
+
+    const quota = await takeRateLimit(`subscription-verify:${user.id}`, 10, 60_000);
+    if (process.env.VERCEL === "1" && !quota.shared) return NextResponse.json({ error: "Verification protection is temporarily unavailable." }, { status: 503 });
+    if (!quota.allowed) return NextResponse.json({ error: "Too many verification attempts." }, { status: 429, headers: { "Retry-After": String(quota.retryAfterSeconds) } });
 
     const {
       razorpay_subscription_id,
@@ -49,18 +55,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const expectedSignature = crypto
-      .createHmac("sha256", secret)
-      .update(`${razorpay_payment_id}|${razorpay_subscription_id}`)
-      .digest("hex");
-
-    const received = Buffer.from(razorpay_signature, "hex");
-    const expected = Buffer.from(expectedSignature, "hex");
-
-    if (
-      received.length !== expected.length ||
-      !crypto.timingSafeEqual(received, expected)
-    ) {
+    if (!verifyRazorpayHmac(`${razorpay_payment_id}|${razorpay_subscription_id}`, razorpay_signature, secret)) {
       return NextResponse.json(
         { error: "Invalid payment signature." },
         { status: 400 }
@@ -78,11 +73,10 @@ export async function POST(request: NextRequest) {
     ]);
 
     if (
-      payment.status !== "captured" ||
-      payment.currency !== "INR" ||
-      payment.amount !== 59900 ||
+      !isCapturedPayment(payment, 59900) ||
       subscription.id !== razorpay_subscription_id ||
       subscription.plan_id !== "plan_U6Mhp8ZVcW3EAD" ||
+      !["active", "authenticated"].includes(subscription.status) ||
       subscription.notes?.user_id !== user.id ||
       subscription.notes?.product !== "resumeai_job_hunter"
     ) {
@@ -108,7 +102,8 @@ export async function POST(request: NextRequest) {
       updated_at: new Date().toISOString(),
     };
 
-    const { data: existing, error: lookupError } = await supabase
+    const admin = createAdminClient();
+    const { data: existing, error: lookupError } = await admin
       .from("job_hunter_subscriptions")
       .select("razorpay_subscription_id")
       .eq("user_id", user.id)
@@ -124,12 +119,12 @@ export async function POST(request: NextRequest) {
     }
 
     const subscriptionWrite = existing
-      ? await supabase
+      ? await admin
           .from("job_hunter_subscriptions")
           .update(subscriptionRecord)
           .eq("user_id", user.id)
           .eq("razorpay_subscription_id", razorpay_subscription_id)
-      : await supabase
+      : await admin
           .from("job_hunter_subscriptions")
           .insert(subscriptionRecord);
 
@@ -142,7 +137,7 @@ export async function POST(request: NextRequest) {
     }
 
     // Grant Job Hunter access.
-    const { error: entitlementError } = await supabase
+    const { error: entitlementError } = await admin
       .from("user_entitlements")
       .upsert(
         {
@@ -151,6 +146,7 @@ export async function POST(request: NextRequest) {
           status: "active",
           razorpay_payment_id,
           razorpay_subscription_id,
+          expires_at: typeof subscription.current_end === "number" ? new Date(subscription.current_end * 1000).toISOString() : null,
         },
         { onConflict: "user_id,product" }
       );
@@ -168,14 +164,13 @@ export async function POST(request: NextRequest) {
       hasAccess: true,
       message: "Job Hunter successfully activated.",
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("JOB HUNTER VERIFICATION ERROR:", error);
 
     return NextResponse.json(
       {
         error:
-          error?.error?.description ||
-          error?.message ||
+          error instanceof Error ? error.message :
           "Subscription verification failed.",
       },
       { status: 500 }

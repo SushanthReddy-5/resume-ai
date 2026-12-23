@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import Razorpay from "razorpay";
-import crypto from "crypto";
+import { isCapturedPayment, verifyRazorpayHmac } from "../../../lib/payment-security";
 import { createClient } from "../../../utils/supabase/server";
+import { takeRateLimit } from "../../../lib/rate-limit";
 
 export const runtime = "nodejs";
 
@@ -21,6 +22,10 @@ export async function POST(request: Request) {
         { status: 401 }
       );
     }
+
+    const quota = await takeRateLimit(`single-verify:${user.id}`, 10, 60_000);
+    if (process.env.VERCEL === "1" && !quota.shared) return NextResponse.json({ error: "Payment verification protection is temporarily unavailable." }, { status: 503 });
+    if (!quota.allowed) return NextResponse.json({ error: "Too many verification attempts." }, { status: 429, headers: { "Retry-After": String(quota.retryAfterSeconds) } });
 
     // Receive Razorpay payment details
     const {
@@ -52,18 +57,7 @@ export async function POST(request: Request) {
     }
 
     // Verify Razorpay payment signature
-    const expectedSignature = crypto
-      .createHmac("sha256", keySecret)
-      .update(`${razorpay_order_id}|${razorpay_payment_id}`)
-      .digest("hex");
-
-    const received = Buffer.from(razorpay_signature, "hex");
-    const expected = Buffer.from(expectedSignature, "hex");
-
-    if (
-      received.length !== expected.length ||
-      !crypto.timingSafeEqual(received, expected)
-    ) {
+    if (!verifyRazorpayHmac(`${razorpay_order_id}|${razorpay_payment_id}`, razorpay_signature, keySecret)) {
       return NextResponse.json(
         { error: "Invalid payment signature." },
         { status: 400 }
@@ -80,16 +74,27 @@ export async function POST(request: Request) {
       razorpay_payment_id
     );
 
-    if (
-      payment.status !== "captured" ||
-      payment.order_id !== razorpay_order_id ||
-      payment.amount !== 19900 ||
-      payment.currency !== "INR"
-    ) {
+    if (!isCapturedPayment(payment, 19900, razorpay_order_id)) {
       return NextResponse.json(
         { error: "Payment could not be verified." },
         { status: 400 }
       );
+    }
+
+    const { data: priorEntitlement, error: priorLookupError } = await supabase
+      .from("user_entitlements")
+      .select("user_id, status")
+      .eq("razorpay_payment_id", razorpay_payment_id)
+      .maybeSingle();
+
+    if (priorLookupError) {
+      return NextResponse.json({ error: "Unable to verify payment record." }, { status: 503 });
+    }
+    if (priorEntitlement) {
+      if (priorEntitlement.user_id !== user.id || priorEntitlement.status !== "active") {
+        return NextResponse.json({ error: "Payment is already associated with another or incomplete record." }, { status: 409 });
+      }
+      return NextResponse.json({ success: true, hasAccess: true, message: "Payment was already verified." });
     }
 
     // Verify the Razorpay order belongs to this user

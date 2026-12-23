@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import Razorpay from "razorpay";
 import { createClient } from "../../../../utils/supabase/server";
+import { takeRateLimit } from "../../../../lib/rate-limit";
 
 export const runtime = "nodejs";
 
@@ -42,6 +43,36 @@ export async function POST() {
       );
     }
 
+    const quota = await takeRateLimit(`single-order:${user.id}`, 5, 60_000);
+    if (process.env.VERCEL === "1" && !quota.shared) return NextResponse.json({ error: "Order protection is temporarily unavailable." }, { status: 503 });
+    if (!quota.allowed) return NextResponse.json({ error: "Too many order attempts. Try again shortly." }, { status: 429, headers: { "Retry-After": String(quota.retryAfterSeconds) } });
+
+    const { data: existingPurchase, error: purchaseLookupError } = await supabase
+      .from("purchases")
+      .select("id")
+      .eq("user_id", user.id)
+      .eq("status", "verified")
+      .eq("amount", 19900)
+      .eq("currency", "INR")
+      .limit(1)
+      .maybeSingle();
+
+    if (purchaseLookupError) {
+      return NextResponse.json({ error: "Unable to verify existing purchase." }, { status: 503 });
+    }
+    const { data: existingEntitlement, error: entitlementLookupError } = await supabase
+      .from("user_entitlements")
+      .select("status")
+      .eq("user_id", user.id)
+      .eq("product", "single_application")
+      .maybeSingle();
+    if (entitlementLookupError) {
+      return NextResponse.json({ error: "Unable to verify existing access." }, { status: 503 });
+    }
+    if (existingPurchase || existingEntitlement?.status === "active") {
+      return NextResponse.json({ error: "Single Application is already unlocked for this account." }, { status: 409 });
+    }
+
     const razorpay = new Razorpay({
       key_id: keyId,
       key_secret: keySecret,
@@ -63,14 +94,13 @@ export async function POST() {
       currency: order.currency,
       key_id: keyId,
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("RAZORPAY CREATE ORDER ERROR:", error);
 
     return NextResponse.json(
       {
         error:
-          error?.error?.description ||
-          error?.message ||
+          error instanceof Error ? error.message :
           "Unable to create payment order.",
       },
       { status: 500 }

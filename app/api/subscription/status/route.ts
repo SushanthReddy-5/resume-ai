@@ -1,5 +1,6 @@
 ﻿import { NextResponse } from "next/server";
 import { createClient } from "@/utils/supabase/server";
+import { entitlementAllowsAccess } from "../../../../lib/payment-security";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -22,7 +23,7 @@ export async function GET() {
 
     const { data: entitlement, error } = await supabase
       .from("user_entitlements")
-      .select("status")
+      .select("status, expires_at")
       .eq("user_id", user.id)
       .eq("product", "job_hunter")
       .maybeSingle();
@@ -36,7 +37,7 @@ export async function GET() {
       );
     }
 
-    const hasAccess = entitlement?.status === "active";
+    const hasAccess = entitlement ? entitlementAllowsAccess(entitlement.status, entitlement.expires_at) : false;
 
     return NextResponse.json({
       hasAccess,
@@ -45,13 +46,13 @@ export async function GET() {
         ? "Job Hunter is activated."
         : "Job Hunter is not activated.",
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("JOB HUNTER STATUS API ERROR:", error);
 
     return NextResponse.json(
       {
         hasAccess: false,
-        error: error?.message || "Unable to check subscription status.",
+        error: error instanceof Error ? error.message : "Unable to check subscription status.",
       },
       { status: 500 }
     );

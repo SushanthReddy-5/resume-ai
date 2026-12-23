@@ -1,5 +1,8 @@
 import { requireJobHunter } from "../../../../lib/job-hunter-access";
 import { generateJSON } from "../../../../lib/ai";
+import { takeRateLimit } from "../../../../lib/rate-limit";
+import { createHash } from "node:crypto";
+import { createAdminClient } from "../../../../utils/supabase/admin";
 import { NextRequest, NextResponse } from "next/server";
 
 export const dynamic = "force-dynamic";
@@ -19,9 +22,12 @@ type Job = {
   experience?: string;
 };
 
+const searchCache = new Map<string, { expiresAt: number; jobs: Job[]; metadata: Record<string, unknown> }>();
+const CACHE_TTL_MS = 3 * 60 * 1000;
+
 const clean = (v: unknown) =>
   typeof v === "string" || typeof v === "number"
-    ? String(v).replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim()
+  ? String(v).replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().slice(0, 4000)
     : "";
 
 const norm = (v: string) =>
@@ -229,18 +235,65 @@ export async function GET(request: NextRequest) {
   if (access.response) {
     return access.response;
   }
+  const quota = await takeRateLimit(`search:${access.user?.id}`, 30, 60_000);
+  if (process.env.VERCEL === "1" && !quota.shared) return NextResponse.json({ error: "Search protection is temporarily unavailable." }, { status: 503 });
+  if (!quota.allowed) return NextResponse.json({ error: "Job search limit reached. Try again shortly." }, { status: 429, headers: { "Retry-After": String(quota.retryAfterSeconds) } });
 
   const params = request.nextUrl.searchParams;
 
   const role = (params.get("role") || "").trim();
   const location = (params.get("location") || "").trim();
   const type = (params.get("type") || "all").toLowerCase();
+  const employment = (params.get("employment") || "").toLowerCase();
+  const experience = (params.get("experience") || "").trim();
+  const minimumSalary = Number(params.get("salaryMin") || 0);
+  const maximumSalary = Number(params.get("salaryMax") || 0);
+  const page = Math.max(1, Math.min(10, Number(params.get("page") || 1)));
+  const pageSize = 20;
 
   if (!role) {
     return NextResponse.json(
       { error: "Enter a job role.", jobs: [] },
       { status: 400 }
     );
+  }
+  if (role.length > 160 || location.length > 120 || experience.length > 80) {
+    return NextResponse.json({ error: "Search fields exceed their supported length." }, { status: 400 });
+  }
+  if (!Number.isFinite(minimumSalary) || !Number.isFinite(maximumSalary) || minimumSalary < 0 || maximumSalary < 0 || (minimumSalary > 0 && maximumSalary > 0 && minimumSalary > maximumSalary)) {
+    return NextResponse.json({ error: "Enter a valid salary range." }, { status: 400 });
+  }
+  if (!["all", "remote", "hybrid", "onsite"].includes(type)) {
+    return NextResponse.json({ error: "Select a valid workplace type." }, { status: 400 });
+  }
+  if (employment && !["full_time", "part_time", "contract", "internship"].includes(employment)) {
+    return NextResponse.json({ error: "Select a valid employment type." }, { status: 400 });
+  }
+
+  const cacheKey = createHash("sha256").update(JSON.stringify([norm(role), norm(location), type, employment, norm(experience), minimumSalary, maximumSalary])).digest("hex");
+  let previous: { jobs: Job[]; metadata: Record<string, unknown> } | undefined;
+  const cached = searchCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    if (page * pageSize <= cached.jobs.length) return NextResponse.json({ ...cached.metadata, jobs: cached.jobs.slice((page - 1) * pageSize, page * pageSize), page, pageSize, hasMore: page * pageSize < cached.jobs.length || page < 5 });
+    previous = cached;
+  }
+  if (cached) searchCache.delete(cacheKey);
+
+  try {
+    const admin = createAdminClient();
+    const { data, error } = await admin.from("job_search_cache").select("payload, expires_at").eq("cache_key", cacheKey).maybeSingle();
+    if (error && process.env.VERCEL === "1") return NextResponse.json({ error: "Shared job-search cache is unavailable." }, { status: 503 });
+    if (!error && data && new Date(data.expires_at).getTime() > Date.now() && data.payload && typeof data.payload === "object") {
+      const payload = data.payload as { jobs?: Job[]; metadata?: Record<string, unknown> };
+      if (Array.isArray(payload.jobs) && payload.metadata) {
+        searchCache.set(cacheKey, { expiresAt: Date.now() + CACHE_TTL_MS, jobs: payload.jobs, metadata: payload.metadata });
+        if (page * pageSize <= payload.jobs.length) return NextResponse.json({ ...payload.metadata, jobs: payload.jobs.slice((page - 1) * pageSize, page * pageSize), page, pageSize, hasMore: page * pageSize < payload.jobs.length || page < 5 });
+        previous = { jobs: payload.jobs, metadata: payload.metadata };
+      }
+    }
+  } catch {
+    // Continue without shared cache in local development.
+    if (process.env.VERCEL === "1") return NextResponse.json({ error: "Shared job-search cache is unavailable." }, { status: 503 });
   }
 
   const [country, queries] = await Promise.all([getCountryForLocation(location), expandRole(role)]);
@@ -260,7 +313,7 @@ export async function GET(request: NextRequest) {
   };
 
   const providerStatus: Record<string, string> = {};
-  const jobs: Job[] = [];
+  const jobs: Job[] = [...(previous?.jobs || [])];
 
   async function getJSON(
     name: string,
@@ -281,7 +334,7 @@ export async function GET(request: NextRequest) {
               body: JSON.stringify({
                 query: role,
                 city,
-                page: 1,
+                page,
               }),
             }
           : {}),
@@ -357,6 +410,15 @@ export async function GET(request: NextRequest) {
           if (type === "remote") {
             searchParams.set("work_from_home", "true");
           }
+          const employmentTypeMap: Record<string, string> = {
+            full_time: "FULLTIME",
+            part_time: "PARTTIME",
+            contract: "CONTRACTOR",
+            internship: "INTERN",
+          };
+          if (employmentTypeMap[employment]) {
+            searchParams.set("employment_types", employmentTypeMap[employment]);
+          }
 
           const response = await fetch(
             `https://${host}/search-v2?${searchParams}`,
@@ -430,7 +492,7 @@ export async function GET(request: NextRequest) {
     (async () => {
       const data = await getJSON(
         "Arbeitnow",
-        "https://www.arbeitnow.com/api/job-board-api"
+        `https://www.arbeitnow.com/api/job-board-api?page=${page}`
       );
 
       for (const item of data?.data || []) {
@@ -450,13 +512,13 @@ export async function GET(request: NextRequest) {
     })()
   );
 
-  // Remotive and JobsForce India
+  // Remotive returns a bounded batch; JobsForce India exposes page-based retrieval.
   for (const query of queries) {
-    tasks.push(
+    if (page === 1) tasks.push(
       (async () => {
         const data = await getJSON(
           `Remotive (${query})`,
-          `https://remotive.com/api/remote-jobs?search=${encodeURIComponent(query)}`
+          `https://remotive.com/api/remote-jobs?search=${encodeURIComponent(query)}&limit=100`
         );
 
         for (const item of data?.jobs || []) {
@@ -480,7 +542,7 @@ export async function GET(request: NextRequest) {
       (async () => {
         const url =
           `https://jobsforceindia.com/api/public/v1/jobs?q=${encodeURIComponent(query)}` +
-          `&city=${encodeURIComponent(city)}&per_page=20`;
+          `&city=${encodeURIComponent(city)}&per_page=20&page=${page}`;
 
         const data = await getJSON(`JobsForce India (${query})`, url);
 
@@ -555,18 +617,17 @@ export async function GET(request: NextRequest) {
     (job) =>
       queries.some((query) => (norm(query) === norm(role) || norm(query).length >= 3) && roleRelevance(job, query)) &&
       locationMatches(job, location, country) &&
-      typeMatches(job, type)
+      typeMatches(job, type) &&
+      (!employment || !job.jobType || norm(job.jobType).includes(norm(employment.replace("_", " ")))) &&
+      (!experience || !job.experience || norm(job.experience).includes(norm(experience))) &&
+      salaryMatches(job.salary, minimumSalary, maximumSalary)
   );
 
-  return NextResponse.json({
-    jobs: filtered
-      .sort(
-        (a, b) =>
-          relevanceScore(b, role, queries) -
-          relevanceScore(a, role, queries)
-      )
-      .slice(0, 100),
-    total: filtered.length,
+  const ranked = filtered.sort((a, b) => relevanceScore(b, role, queries) - relevanceScore(a, role, queries)).slice(0, 200);
+  const pageJobs = ranked.slice((page - 1) * pageSize, page * pageSize);
+
+  const metadata = {
+    total: ranked.length,
     queries,
     sources: [...new Set(filtered.map((job) => job.source))],
     providerStatus,
@@ -599,5 +660,29 @@ export async function GET(request: NextRequest) {
     message: filtered.length
       ? "Relevant jobs found."
       : "No sufficiently relevant matching vacancies were found.",
-  });
+  };
+  if (searchCache.size >= 100) searchCache.delete(searchCache.keys().next().value as string);
+  const cachedPayload = { jobs: ranked, metadata };
+  searchCache.set(cacheKey, { expiresAt: Date.now() + CACHE_TTL_MS, jobs: ranked, metadata });
+  try {
+    const admin = createAdminClient();
+    const { error } = await admin.from("job_search_cache").upsert({ cache_key: cacheKey, payload: cachedPayload, expires_at: new Date(Date.now() + CACHE_TTL_MS).toISOString(), updated_at: new Date().toISOString() }, { onConflict: "cache_key" });
+    if (error && process.env.VERCEL === "1") return NextResponse.json({ error: "Could not write shared job-search cache." }, { status: 503 });
+  } catch {
+    // The process-local cache remains available when shared cache configuration is missing.
+    if (process.env.VERCEL === "1") return NextResponse.json({ error: "Could not write shared job-search cache." }, { status: 503 });
+  }
+  const pagedProvidersAvailable = ["Arbeitnow", "JobsForce India", "Youth4work"].some(name => providerStatus[name] === "Connected");
+  const hasMore = pageJobs.length === pageSize || (page < 5 && pageJobs.length > 0 && pagedProvidersAvailable) || (page === 1 && page < 5 && pagedProvidersAvailable);
+  return NextResponse.json({ ...metadata, jobs: pageJobs, page, pageSize, hasMore });
+}
+
+function salaryMatches(salary: string, minimum: number, maximum: number): boolean {
+  if (!minimum && !maximum) return true;
+  const values = salary.match(/\d[\d,.]*/g)?.map(value => Number(value.replace(/,/g, ""))).filter(Number.isFinite) || [];
+  // Unknown salary is retained and clearly remains unknown to avoid hiding real listings.
+  if (!values.length) return true;
+  const low = Math.min(...values);
+  const high = Math.max(...values);
+  return (!minimum || high >= minimum) && (!maximum || low <= maximum);
 }

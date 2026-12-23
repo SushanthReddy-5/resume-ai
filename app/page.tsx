@@ -7,6 +7,8 @@ import React, {
   useState,
 } from "react";
 import { createClient } from "../utils/supabase/client";
+import { useRouter } from "next/navigation";
+import { loadRazorpayCheckout, type RazorpayFailure, type RazorpayPayment } from "../lib/razorpay-client";
 
 type AnalysisResult = {
   atsScore: number;
@@ -171,45 +173,11 @@ function ResumeContent({ resume }: { resume: string }) {
 }
 
 async function loadRazorpay(): Promise<boolean> {
-  if (typeof window === "undefined") return false;
-
-  if ((window as any).Razorpay) return true;
-
-  const existingScript = document.querySelector(
-    'script[src="https://checkout.razorpay.com/v1/checkout.js"]'
-  ) as HTMLScriptElement | null;
-
-  if (existingScript) {
-    return new Promise<boolean>((resolve) => {
-      if ((window as any).Razorpay) {
-        resolve(true);
-        return;
-      }
-
-      existingScript.addEventListener("load", () => resolve(true), {
-        once: true,
-      });
-
-      existingScript.addEventListener("error", () => resolve(false), {
-        once: true,
-      });
-    });
-  }
-
-  return new Promise<boolean>((resolve) => {
-    const script = document.createElement("script");
-
-    script.src = "https://checkout.razorpay.com/v1/checkout.js";
-    script.async = true;
-
-    script.onload = () => resolve(Boolean((window as any).Razorpay));
-    script.onerror = () => resolve(false);
-
-    document.body.appendChild(script);
-  });
+  return loadRazorpayCheckout();
 }
 
 export default function Home() {
+  const router = useRouter();
   const [resumeFile, setResumeFile] = useState<File | null>(null);
   const [jobDescription, setJobDescription] = useState("");
   const [result, setResult] = useState<AnalysisResult | null>(null);
@@ -346,7 +314,7 @@ export default function Home() {
     setHasApplicationAccess(false);
     setJobHunterAccess(false);
 
-    window.location.href = "/";
+    router.push("/");
   }
 
   function handleFileChange(event: ChangeEvent<HTMLInputElement>) {
@@ -412,7 +380,7 @@ export default function Home() {
 
     if (!userEmail) {
       alert("Please log in before making a payment.");
-      window.location.href = "/login";
+      router.push("/login");
       return;
     }
 
@@ -473,7 +441,7 @@ export default function Home() {
           },
         },
 
-        handler: async (payment: any) => {
+        handler: async (payment: RazorpayPayment) => {
           try {
             const verifyResponse = await fetch("/api/payment", {
               method: "POST",
@@ -521,9 +489,11 @@ export default function Home() {
         },
       };
 
-      const checkout = new (window as any).Razorpay(options);
+      const Razorpay = window.Razorpay;
+      if (!Razorpay) throw new Error("Unable to load Razorpay checkout.");
+      const checkout = new Razorpay(options);
 
-      checkout.on("payment.failed", (paymentError: any) => {
+      checkout.on("payment.failed", (paymentError: RazorpayFailure) => {
         console.error("RAZORPAY PAYMENT FAILED:", paymentError);
 
         alert(
@@ -557,7 +527,7 @@ export default function Home() {
 
     if (!userEmail) {
       alert("Please log in before subscribing to Job Hunter.");
-      window.location.href = "/login";
+      router.push("/login");
       return;
     }
 
@@ -625,7 +595,7 @@ export default function Home() {
           },
         },
 
-        handler: async (payment: any) => {
+        handler: async (payment: RazorpayPayment) => {
           try {
             const verifyResponse = await fetch(
               "/api/subscription/verify",
@@ -681,9 +651,11 @@ export default function Home() {
         },
       };
 
-      const checkout = new (window as any).Razorpay(options);
+      const Razorpay = window.Razorpay;
+      if (!Razorpay) throw new Error("Unable to load Razorpay checkout.");
+      const checkout = new Razorpay(options);
 
-      checkout.on("payment.failed", (paymentError: any) => {
+      checkout.on("payment.failed", (paymentError: RazorpayFailure) => {
         console.error(
           "JOB HUNTER PAYMENT FAILED:",
           paymentError
@@ -1275,7 +1247,7 @@ export default function Home() {
               </div>
 
               <button
-                onClick={() => jobHunterAccess ? window.location.assign("/job-hunter") : startJobHunter()}
+                onClick={() => jobHunterAccess ? router.push("/job-hunter") : startJobHunter()}
                 disabled={
                   subscriptionLoading ||
                   jobHunterAccessLoading

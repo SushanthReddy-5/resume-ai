@@ -32,6 +32,12 @@ yarn-error.log*
 
 # env files (can opt-in for committing if needed)
 .env*
+!.env.example
+
+# Local backups and archives can contain personal data or credentials.
+*.bak
+*.backup
+*.zip
 
 # vercel
 .vercel
