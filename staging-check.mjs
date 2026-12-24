@@ -13,7 +13,7 @@ const active =
   env.VERCEL_GIT_REPO_OWNER?.toLowerCase() === "sushanthreddy-5" &&
   env.VERCEL_GIT_REPO_SLUG === "resume-ai" &&
   env.VERCEL_GIT_COMMIT_MESSAGE?.trim() ===
-    "Run isolated staging acceptance 24dec-f3e1";
+    "Run isolated staging acceptance 24dec-f3e2";
 if (!active) {
   log("Inactive");
   process.exit(0);
@@ -354,7 +354,7 @@ try {
       if (grant) {
         const del = await admin
           .from("user_entitlements")
-          .delete()
+          .update({expires_at:new Date(Date.now()-60000).toISOString()})
           .eq("user_id", uid)
           .eq("id", grant)
           .select("id");
