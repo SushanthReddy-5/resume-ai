@@ -98,3 +98,12 @@ Local checks cover compilation and pure logic. All 37 workflows still require si
 - 19–25: Interactive role, behavioral and assessment practice with answer capture, validated feedback and session averages. Progress journal requires 006. Personal question bank remains manual. No standardized scoring.
 - 26–31: Monthly agenda, calendar exports with alarms, current distribution, status history and distinct application funnel. History starts at 007. Notes and offer terms persist. Monthly/annual comparison inputs are session-only.
 - 32–37: Goal, milestone, certification source links and journals are user-maintained. No independent issuer verification. LinkedIn and networking rely on AI. Studio context can include account summaries by consent. Free-form commands do not execute arbitrary writes.
+
+## Staging migration and tracker follow-up (current)
+006 and 007 applied to resumeai-staging only. Database role tests covered synthetic account isolation and history, not live paid accounts.
+- 2, 6: Optional browser notifications after the first check, visible-tab sessions only. No unattended service.
+- 13, 18: Reopen named profiles by heading. Review freeform text after import. JSON drafts retain exact sections.
+- 19–25: Response timer, question saving and reuse, AI feedback and journal. No independent grading calibration.
+- 26–31: Required staging columns populated; legacy record fallback and concurrent update checks. Month grid and day selection added. Base pay, currency and frequency now save per offer. No FX assumptions.
+- 32–37: Editable plans, reviewed AI-to-workspace saves and consent-based context. External certification details still require issuer verification. Chat recognizes common English job queries, with explicit tools for other intents.
+All earlier limitations still apply unless superseded. Live provider, email, subscriber and test checkout flows are not certified.
