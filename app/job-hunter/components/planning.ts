@@ -63,3 +63,49 @@ export function funnel(
   }
   return [applied.size, interviews.size, offers.size];
 }
+export function splitProfile(source: string) {
+  const result = {
+    Name: "",
+    Contact: "",
+    Summary: "",
+    Experience: "",
+    Education: "",
+    Skills: "",
+    Projects: "",
+    Certifications: "",
+  };
+  const parts = source
+    .trim()
+    .replace(/\r\n/g, "\n")
+    .split(
+      /\n\n(?=(?:SUMMARY|EXPERIENCE|EDUCATION|SKILLS|PROJECTS|CERTIFICATIONS)\n)/,
+    );
+  for (const part of parts) {
+    const [label, ...rest] = part.split("\n");
+    const key = Object.keys(result)
+      .slice(2)
+      .find((k) => k.toUpperCase() === label) as
+      keyof typeof result | undefined;
+    if (key && rest.length)
+      result[key] = [result[key], rest.join("\n")].filter(Boolean).join("\n\n");
+    else {
+      result.Name = label;
+      result.Contact = rest.join("\n").trim();
+    }
+  }
+  if (Object.values(result).some((x) => x.length > 5000))
+    throw Error(
+      "This profile is too long for individual fields. Edit the full text in Studio.",
+    );
+  return result;
+}
+export function monthDays(month: string) {
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return [];
+  const [year, m] = month.split("-").map(Number);
+  const offset = (new Date(year, m - 1, 1).getDay() + 6) % 7;
+  return Array.from(
+    { length: offset + new Date(year, m, 0).getDate() },
+    (_, i) =>
+      i < offset ? "" : month + "-" + String(i - offset + 1).padStart(2, "0"),
+  );
+}

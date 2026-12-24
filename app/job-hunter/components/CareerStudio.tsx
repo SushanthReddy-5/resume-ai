@@ -140,41 +140,6 @@ export default function CareerStudio({ mode }: { mode: StudioMode }) {
           setMessages(Array.isArray(data.messages) ? data.messages : []);
           setError("");
         }
-        if (action === "offer-compare" || action.startsWith("interview")) {
-          const trackerResponse = await fetch("/api/job-hunter/applications", {
-            cache: "no-store",
-          });
-          const trackerData = await trackerResponse.json();
-          if (trackerResponse.ok && !cancelled) {
-            const applications = Array.isArray(trackerData.applications)
-              ? trackerData.applications
-              : [];
-            const relevant =
-              action === "offer-compare"
-                ? applications.filter(
-                    (item: { status?: string }) => item.status === "Offer",
-                  )
-                : applications.filter(
-                    (item: { status?: string }) => item.status === "Interview",
-                  );
-            setJobDescription(
-              relevant
-                .map(
-                  (
-                    item: DiscoveredJob & {
-                      status: string;
-                      offerDetails?: string;
-                      interviewAt?: string;
-                    },
-                  ) =>
-                    action === "offer-compare"
-                      ? `${item.company} — ${item.title}\nOffer details: ${item.offerDetails || "No offer terms recorded"}\nLocation: ${item.location}`
-                      : `${item.company} — ${item.title}\nInterview: ${item.interviewAt || "No date recorded"}\nJob description: ${item.description}`,
-                )
-                .join("\n\n"),
-            );
-          }
-        }
       })
       .catch((err) => {
         if (!cancelled)
@@ -222,10 +187,24 @@ export default function CareerStudio({ mode }: { mode: StudioMode }) {
     }
   }
 
+  const [notice, setNotice] = useState("");
+  const [asset, setAsset] = useState<{
+    title: string;
+    detail: string;
+    kind: string;
+  } | null>(null);
   async function submit() {
     if (!message.trim() || busy) return;
 
     const request = message.trim();
+    const intent =
+      action === "chat" &&
+      /^(?:please )?(?:show|find|search|list|look for)\b.*\b(?:jobs?|openings?|vacancies|internships?|positions?)\b/i.test(
+        request,
+      )
+        ? "search"
+        : action;
+    setNotice("");
 
     setBusy(true);
     setError("");
@@ -241,7 +220,7 @@ export default function CareerStudio({ mode }: { mode: StudioMode }) {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          action,
+          action: intent,
           message: request,
           includeAccount,
           resumeText: resume,
@@ -257,7 +236,7 @@ export default function CareerStudio({ mode }: { mode: StudioMode }) {
       }
 
       let answer = typeof data.answer === "string" ? data.answer : "";
-      if (action === "search") {
+      if (intent === "search") {
         const requirements = data.requirements;
         if (!requirements?.role)
           throw new Error(
@@ -283,7 +262,7 @@ export default function CareerStudio({ mode }: { mode: StudioMode }) {
           throw new Error(jobsData.error || "Job search failed.");
         const validJobs = Array.isArray(jobsData.jobs)
           ? jobsData.jobs.filter((job: DiscoveredJob) =>
-              Boolean(job.url && job.title),
+              Boolean(/^https?:\/\//i.test(job.url) && job.title),
             )
           : [];
         setSearchResults(validJobs);
@@ -303,7 +282,12 @@ export default function CareerStudio({ mode }: { mode: StudioMode }) {
       const saveResponse = await fetch("/api/job-hunter/context", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ mode: action, messages: completed }),
+        body: JSON.stringify({
+          mode: action,
+          messages: completed
+            .slice(-18)
+            .map((m) => ({ ...m, content: m.content.slice(0, 4500) })),
+        }),
       });
       if (!saveResponse.ok)
         setError(
@@ -311,6 +295,7 @@ export default function CareerStudio({ mode }: { mode: StudioMode }) {
         );
     } catch (err) {
       setError(err instanceof Error ? err.message : "Request failed.");
+      setMessages(messages);
       setMessage(request);
     } finally {
       setBusy(false);
@@ -419,6 +404,8 @@ export default function CareerStudio({ mode }: { mode: StudioMode }) {
             disabled={busy}
             onClick={() => {
               setAction(value);
+              setAsset(null);
+              setNotice("");
               setMessages([]);
               setSearchResults([]);
               setError("");
@@ -534,6 +521,88 @@ export default function CareerStudio({ mode }: { mode: StudioMode }) {
       </details>
 
       <div className="rounded-2xl border border-white/10 bg-[#111827] p-5 min-h-[300px]">
+        <p role="status">{notice}</p>
+        {asset && (
+          <form
+            className="space-y-3 my-4"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setBusy(true);
+              try {
+                const r = await fetch("/api/job-hunter/records", {
+                  method: "PUT",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({
+                    ...asset,
+                    id: crypto.randomUUID(),
+                    done: false,
+                    due: "",
+                  }),
+                });
+                if (!r.ok) throw Error((await r.json()).error);
+                setNotice("Saved. Reopen Career Development to review.");
+                setAsset(null);
+              } catch (e) {
+                setError(String(e));
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            <label>
+              Category
+              <select
+                className={inputStyle}
+                value={asset.kind}
+                onChange={(e) => setAsset({ ...asset, kind: e.target.value })}
+              >
+                {[
+                  "goal",
+                  "milestone",
+                  "question",
+                  "certification",
+                  "progress",
+                ].map((k) => (
+                  <option key={k}>{k}</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Record title
+              <input
+                className={inputStyle}
+                required
+                maxLength={200}
+                value={asset.title}
+                onChange={(e) => setAsset({ ...asset, title: e.target.value })}
+              />
+            </label>
+            <label>
+              Review AI text before saving
+              <textarea
+                className={inputStyle}
+                rows={5}
+                value={asset.detail}
+                onChange={(e) => setAsset({ ...asset, detail: e.target.value })}
+              />
+            </label>
+            <p>
+              {asset.detail.length} / 8000 characters · Check credential details
+              with the issuer.
+            </p>
+            <button
+              disabled={
+                busy || asset.detail.length > 8000 || !asset.title.trim()
+              }
+              className="bg-blue-700 rounded p-2 disabled:opacity-50"
+            >
+              Confirm save
+            </button>{" "}
+            <button type="button" onClick={() => setAsset(null)}>
+              Cancel
+            </button>
+          </form>
+        )}
         {messages.length === 0 && (
           <div className="py-12 text-center">
             <h3 className="text-xl font-semibold">
@@ -568,7 +637,27 @@ export default function CareerStudio({ mode }: { mode: StudioMode }) {
               </div>
 
               {item.role === "assistant" && (
-                <div className="flex gap-4 mt-4 text-sm text-blue-400">
+                <div className="flex flex-wrap gap-4 mt-4 text-sm text-blue-300">
+                  <button
+                    onClick={() =>
+                      setAsset({
+                        kind:
+                          action === "goals"
+                            ? "goal"
+                            : action === "certification"
+                              ? "certification"
+                              : action === "roadmap" || action === "skill-gap"
+                                ? "milestone"
+                                : mode === "interview"
+                                  ? "question"
+                                  : "progress",
+                        title: item.content.split("\n")[0].slice(0, 150),
+                        detail: item.content,
+                      })
+                    }
+                  >
+                    Save to workspace
+                  </button>
                   <button
                     onClick={() => navigator.clipboard.writeText(item.content)}
                   >

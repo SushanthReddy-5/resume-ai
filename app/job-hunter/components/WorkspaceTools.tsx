@@ -1,4 +1,6 @@
 "use client";
+import { monthDays, splitProfile } from "./planning";
+
 import { useState, useEffect, useRef } from "react";
 import { annual, eventFile } from "./planning";
 import JSZip from "jszip";
@@ -42,6 +44,23 @@ export function ResumeBuilder() {
     [message, setMessage] = useState(""),
     [busy, setBusy] = useState(false);
   const text = resumeText(fields);
+  const [profiles, setProfiles] = useState<string[]>([]);
+  useEffect(() => {
+    let active = true;
+    request("/api/job-hunter/context")
+      .then((d) => {
+        if (active)
+          setProfiles(
+            (d.profiles || []).map((p: { title: string }) => p.title),
+          );
+      })
+      .catch((e) => {
+        if (active) setMessage(String(e));
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
   async function run(task: () => Promise<void>) {
     setBusy(true);
     setMessage("");
@@ -86,6 +105,38 @@ export function ResumeBuilder() {
   return (
     <section className={panel}>
       <h2 className="text-xl font-bold">Structured resume builder</h2>
+      <label>
+        Open saved profile
+        <select
+          disabled={busy}
+          className={input}
+          value=""
+          onChange={(e) => {
+            const name = e.target.value;
+            if (
+              !name ||
+              (text && !confirm("Replace editor contents with saved profile?"))
+            )
+              return;
+            void run(async () => {
+              const d = await request(
+                "/api/job-hunter/context?title=" + encodeURIComponent(name),
+              );
+              if (!d.resumeText) throw Error("Profile is empty");
+              setFields(splitProfile(d.resumeText));
+              setTitle(name);
+              setMessage(
+                "Review imported headings before saving. Plain text profiles may need rearranging.",
+              );
+            });
+          }}
+        >
+          <option value="">Select account profile</option>
+          {profiles.map((n) => (
+            <option key={n}>{n}</option>
+          ))}
+        </select>
+      </label>
       <label>
         Profile name
         <input
@@ -132,10 +183,16 @@ export function ResumeBuilder() {
           disabled={busy || !text || !title.trim()}
           onClick={() =>
             void run(async () => {
+              if (
+                profiles.includes(title.trim()) &&
+                !confirm("Update the existing " + title.trim() + " profile?")
+              )
+                return;
               await request("/api/job-hunter/context", "PUT", {
                 title,
                 resumeText: text,
               });
+              setProfiles((old) => Array.from(new Set([...old, title.trim()])));
               setMessage("Resume text saved to account profile.");
             })
           }
@@ -227,6 +284,36 @@ export function ResumeBuilder() {
   );
 }
 export function InterviewPractice() {
+  const [bank, setBank] = useState<CareerRecord[]>([]),
+    [bankStatus, setBankStatus] = useState("");
+  const [start, setStart] = useState(0),
+    [elapsed, setElapsed] = useState(0);
+  useEffect(() => {
+    let active = true;
+    request("/api/job-hunter/records")
+      .then((d) => {
+        if (active)
+          setBank(
+            (d.records || []).filter(
+              (r: CareerRecord) => r.kind === "question",
+            ),
+          );
+      })
+      .catch((e) => {
+        if (active) setBankStatus(String(e));
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+  useEffect(() => {
+    if (!start) return;
+    const id = setInterval(
+      () => setElapsed(Math.floor((Date.now() - start) / 1000)),
+      1000,
+    );
+    return () => clearInterval(id);
+  }, [start]);
   const [scores, setScores] = useState<number[]>([]);
   const [role, setRole] = useState(""),
     [mode, setMode] = useState("technical"),
@@ -261,11 +348,14 @@ export function InterviewPractice() {
           done: true,
           due: "",
         });
+        setStart(0);
         setFeedback(f);
         setScores((old) => [...old, f.score]);
       } else {
         if (typeof d.answer !== "string" || !d.answer.trim())
           throw Error("No question returned");
+        setStart(Date.now());
+        setElapsed(0);
         setQuestion(d.answer.slice(0, 2000));
         setAnswer("");
         setFeedback(null);
@@ -299,6 +389,7 @@ export function InterviewPractice() {
             setRole(e.target.value);
             setScores([]);
             setQuestion("");
+            setStart(0);
             setFeedback(null);
           }}
           disabled={busy}
@@ -313,6 +404,7 @@ export function InterviewPractice() {
             setMode(e.target.value);
             setScores([]);
             setQuestion("");
+            setStart(0);
             setFeedback(null);
           }}
           disabled={busy}
@@ -329,9 +421,63 @@ export function InterviewPractice() {
       >
         Generate next question
       </button>
+      <label>
+        Practice a saved question
+        <select
+          className={input}
+          value=""
+          disabled={busy || !role.trim()}
+          onChange={(e) => {
+            const q = bank.find((x) => x.id === e.target.value);
+            if (!q) return;
+            setQuestion(q.detail.startsWith(q.title) ? q.detail : q.title);
+            setAnswer("");
+            setFeedback(null);
+            setElapsed(0);
+            setStart(Date.now());
+          }}
+        >
+          <option value="">Select a question</option>
+          {bank.map((q) => (
+            <option key={q.id} value={q.id}>
+              {q.title}
+            </option>
+          ))}
+        </select>
+      </label>
+      <p role="status">{bankStatus}</p>
       {question && (
         <>
           <p className="whitespace-pre-wrap">{question}</p>
+          <p>Response time · {elapsed}s</p>
+          <button
+            disabled={
+              busy || bank.some((q) => q.title === question.slice(0, 200))
+            }
+            className={button}
+            onClick={async () => {
+              setBusy(true);
+              try {
+                const r: CareerRecord = {
+                  id: crypto.randomUUID(),
+                  kind: "question",
+                  title: question.slice(0, 200),
+                  detail: question,
+                  done: false,
+                  due: "",
+                };
+                await request("/api/job-hunter/records", "PUT", r);
+                setBank((old) => [r, ...old]);
+                setBankStatus("Saved to your question bank.");
+              } catch (e) {
+                setBankStatus(String(e));
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            Save question
+          </button>
           <label>
             Your answer
             <textarea
@@ -368,6 +514,7 @@ type Application = {
   savedAt: string;
   interviewAt?: string;
   reminderAt?: string;
+  pay?: { amount: string; currency: string; period: string };
   offerDetails?: string;
 };
 export function TrackerInsights({ items }: { items: Application[] }) {
@@ -375,6 +522,7 @@ export function TrackerInsights({ items }: { items: Application[] }) {
   const [month, setMonth] = useState(() =>
     new Date().toISOString().slice(0, 7),
   );
+  const [day, setDay] = useState("");
   const dates = items
     .flatMap((x) =>
       [
@@ -409,43 +557,88 @@ export function TrackerInsights({ items }: { items: Application[] }) {
           className={input}
           type="month"
           value={month}
-          onChange={(e) => setMonth(e.target.value)}
+          onChange={(e) => {
+            setDay("");
+            setMonth(e.target.value);
+          }}
         />
       </label>
       <p>
         Local time · Calendar exports include a 15-minute reminder for a
         30-minute event.
       </p>
-      {dates.map(({ x, date, kind }) => (
-        <article
-          className="flex flex-wrap gap-3 justify-between"
-          key={x.recordId + kind}
-        >
-          <span>
-            {new Date(date).toLocaleString()} · {kind} · {x.company} — {x.title}
-          </span>
-          <button
-            className={button}
-            onClick={() =>
-              download(
-                new Blob(
-                  [
-                    eventFile(
-                      x.recordId + "-" + kind,
-                      kind + " " + x.company + " " + x.title,
-                      date,
-                    ),
-                  ],
-                  { type: "text/calendar" },
-                ),
-                "resumeai.ics",
-              )
-            }
+      <div className="grid grid-cols-7 gap-1 text-center text-xs sm:text-sm">
+        {["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"].map((d) => (
+          <span key={d}>{d}</span>
+        ))}
+        {monthDays(month).map((d, i) => {
+          const count = dates.filter((e) => e.date.startsWith(d)).length;
+          return d ? (
+            <button
+              key={d}
+              className={
+                "rounded-lg py-2 " +
+                (day === d
+                  ? "bg-blue-700"
+                  : count
+                    ? "bg-teal-900"
+                    : "bg-slate-900")
+              }
+              aria-label={d + " · " + count + " events"}
+              aria-pressed={day === d}
+              onClick={() => setDay(day === d ? "" : d)}
+            >
+              {Number(d.slice(-2))}
+              {count > 0 && (
+                <span className="block text-teal-200">• {count}</span>
+              )}
+            </button>
+          ) : (
+            <span key={i} />
+          );
+        })}
+      </div>
+      {day && (
+        <button className={button} onClick={() => setDay("")}>
+          Show whole month
+        </button>
+      )}
+      {day && !dates.some((e) => e.date.startsWith(day)) && (
+        <p>No events for this day.</p>
+      )}
+      {dates
+        .filter((e) => !day || e.date.startsWith(day))
+        .map(({ x, date, kind }) => (
+          <article
+            className="flex flex-wrap gap-3 justify-between"
+            key={x.recordId + kind}
           >
-            Add to calendar
-          </button>
-        </article>
-      ))}
+            <span>
+              {new Date(date).toLocaleString()} · {kind} · {x.company} —{" "}
+              {x.title}
+            </span>
+            <button
+              className={button}
+              onClick={() =>
+                download(
+                  new Blob(
+                    [
+                      eventFile(
+                        x.recordId + "-" + kind,
+                        kind + " " + x.company + " " + x.title,
+                        date,
+                      ),
+                    ],
+                    { type: "text/calendar" },
+                  ),
+                  "resumeai.ics",
+                )
+              }
+            >
+              Add to calendar
+            </button>
+          </article>
+        ))}
       {!dates.length && <p>No scheduled events for this month.</p>}
       <h3 className="font-bold">Recorded offers</h3>
       <div className="overflow-x-auto">
@@ -469,7 +662,7 @@ export function TrackerInsights({ items }: { items: Application[] }) {
                     {x.offerDetails || "Not recorded"}
                   </td>
                   <td>
-                    <Pay label={x.company + " " + x.title} />
+                    <Pay item={x} label={x.company + " " + x.title} />
                   </td>
                 </tr>
               ))}
@@ -479,10 +672,12 @@ export function TrackerInsights({ items }: { items: Application[] }) {
     </section>
   );
 }
-function Pay({ label }: { label: string }) {
-  const [amount, setAmount] = useState(""),
-    [currency, setCurrency] = useState(""),
-    [period, setPeriod] = useState("Annual");
+function Pay({ label, item }: { label: string; item: Application }) {
+  const [saving, setSaving] = useState(false),
+    [notice, setNotice] = useState("");
+  const [amount, setAmount] = useState(item.pay?.amount || ""),
+    [currency, setCurrency] = useState(item.pay?.currency || ""),
+    [period, setPeriod] = useState(item.pay?.period || "Annual");
   const value = annual(amount, period);
   return (
     <fieldset className="min-w-44 p-2">
@@ -521,7 +716,29 @@ function Pay({ label }: { label: string }) {
           ? currency + " " + value.toLocaleString() + " / year"
           : "Enter amount and currency"}
       </output>
-      <p className="text-xs">Session only · No currency conversion</p>
+      <button
+        className={button}
+        disabled={saving || value === null || !/^[A-Z]{3}$/.test(currency)}
+        onClick={async () => {
+          setSaving(true);
+          setNotice("");
+          try {
+            await request("/api/job-hunter/applications", "PATCH", {
+              id: item.recordId,
+              pay: { amount, currency, period },
+            });
+            setNotice("Saved to application");
+          } catch (e) {
+            setNotice(String(e));
+          } finally {
+            setSaving(false);
+          }
+        }}
+      >
+        Save base pay
+      </button>
+      <p role="status">{notice}</p>
+      <p className="text-xs">No currency conversion</p>
     </fieldset>
   );
 }
@@ -626,6 +843,8 @@ function Watch({ record }: { record: CareerRecord }) {
     [status, setStatus] = useState(""),
     [nonce, refresh] = useState(0);
   const seen = useRef(new Set<string>());
+  const [notifications, setNotifications] = useState(false);
+  const notify = useRef(false);
   useEffect(() => {
     if (!auto && !nonce) return;
     let active = true,
@@ -649,6 +868,24 @@ function Watch({ record }: { record: CareerRecord }) {
           /^https?:\/\//i.test(j.url),
         );
         const fresh = list.filter((j) => !seen.current.has(j.url));
+        if (
+          fresh.length &&
+          seen.current.size &&
+          notify.current &&
+          "Notification" in window &&
+          Notification.permission === "granted"
+        ) {
+          try {
+            new Notification("ResumeAI · " + record.title, {
+              body:
+                fresh.length + " new listings. Open Job Discovery to review.",
+              tag: record.id,
+            });
+          } catch {
+            notify.current = false;
+            setNotifications(false);
+          }
+        }
         list.forEach((j) => seen.current.add(j.url));
         setJobs(list);
         setStatus(
@@ -696,6 +933,28 @@ function Watch({ record }: { record: CareerRecord }) {
   return (
     <section className="border-t border-slate-700 py-3 space-y-3">
       <h3>{record.title}</h3>
+      {auto && (
+        <button
+          className={button}
+          onClick={async () => {
+            if (!("Notification" in window)) {
+              setStatus("Notifications unavailable on this device.");
+              return;
+            }
+            const allowed =
+              !notifications &&
+              (await Notification.requestPermission()) === "granted";
+            notify.current = allowed;
+            setNotifications(allowed);
+            if (!allowed && !notifications)
+              setStatus(
+                "Browser permission unavailable. Checks remain visible here.",
+              );
+          }}
+        >
+          {notifications ? "Stop notifications" : "Notify me of new listings"}
+        </button>
+      )}
       <div className="flex flex-wrap items-center gap-4">
         <button className={button} onClick={() => refresh((n) => n + 1)}>
           Check listings

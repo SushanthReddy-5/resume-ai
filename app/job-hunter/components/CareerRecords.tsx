@@ -67,6 +67,13 @@ export default function CareerRecords() {
       setBusy(false);
     }
   }
+  const [editing, setEditing] = useState<CareerRecord | null>(null);
+  function clearEditor() {
+    setTitle("");
+    setDetail("");
+    setDue("");
+    setEditing(null);
+  }
   const visible = records.filter((x) => x.kind === kind);
   return (
     <section className="rounded-xl border border-slate-700 p-5 space-y-4 my-6">
@@ -76,7 +83,10 @@ export default function CareerRecords() {
         <select
           className={input}
           value={kind}
-          onChange={(e) => setKind(e.target.value as RecordKind)}
+          onChange={(e) => {
+            clearEditor();
+            setKind(e.target.value as RecordKind);
+          }}
         >
           {recordKinds.map((k) => (
             <option key={k} value={k}>
@@ -94,14 +104,15 @@ export default function CareerRecords() {
           e.preventDefault();
           if (
             await save({
-              id: crypto.randomUUID(),
+              id: editing?.id ?? crypto.randomUUID(),
               kind,
               title,
               detail,
               due,
-              done: false,
+              done: editing?.done ?? false,
             })
           ) {
+            setEditing(null);
             setTitle("");
             setDetail("");
             setDue("");
@@ -142,8 +153,13 @@ export default function CareerRecords() {
           />
         </label>
         <button disabled={busy} className="bg-blue-600 rounded-lg p-3">
-          Save record
+          {editing ? "Update record" : "Save record"}
         </button>
+        {editing && (
+          <button type="button" onClick={clearEditor}>
+            Cancel edit
+          </button>
+        )}
       </form>
       <p role="alert">{error}</p>
       <label>
@@ -183,6 +199,25 @@ export default function CareerRecords() {
                   </a>
                 ))}
             <p>{x.due}</p>
+            {x.kind !== "alert" && (
+              <button
+                className="mr-4 text-blue-300"
+                disabled={busy}
+                onClick={(e) => {
+                  setEditing(x);
+                  setTitle(x.title);
+                  setDue(x.due);
+                  setDetail(x.detail);
+                  e.currentTarget
+                    .closest("section")
+                    ?.querySelector<HTMLInputElement>("form input")
+                    ?.focus();
+                  e.currentTarget.closest("section")?.scrollIntoView();
+                }}
+              >
+                Edit
+              </button>
+            )}
             <label>
               <input
                 type="checkbox"
@@ -195,7 +230,10 @@ export default function CareerRecords() {
             <button
               disabled={busy}
               onClick={() => {
-                if (confirm("Delete this record?")) void save(x, true);
+                if (confirm("Delete this record?")) {
+                  if (editing?.id === x.id) clearEditor();
+                  void save(x, true);
+                }
               }}
               className="text-red-300"
             >
