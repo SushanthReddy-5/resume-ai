@@ -196,7 +196,10 @@ export async function POST(request: NextRequest) {
               interview: p?.interviewAt,
               followUp: p?.reminderAt,
               salary: p?.salary,
-              offer: action === "offer-compare" ? p?.offerDetails : undefined,
+              offer:
+                action === "offer-compare"
+                  ? { terms: p?.offerDetails, pay: p?.pay }
+                  : undefined,
             })),
           }).slice(0, 6000)
         : "";
