@@ -1,0 +1,3 @@
+# Offline release handoff
+
+This is a partial implementation, not a completed 37-feature release. Use Node >=22.23.2 and run `npm ci`, `npm run test:security`, `npx tsc --noEmit`, `npm run lint`, `npm run build` and `npm run dev` with non-production configuration from `.env.example`. Follow existing migration and staging instructions; new components reuse migrations 001, 002 and 006. No new migrations were needed. Verify named profile saving, DOCX opening and print-to-PDF, AI feedback and progress saving, tracker agenda and saved search checks with two separate test accounts. Existing payment lifecycle and isolation gates still apply. No live transactions or production changes were performed. See FEATURE_STATUS.md for all 37 feature statuses and limitations.
