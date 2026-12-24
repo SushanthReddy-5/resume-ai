@@ -19,14 +19,17 @@ export async function GET(request: NextRequest) {
   const context = await getContext();
   if ("response" in context) return context.response;
   const mode = request.nextUrl.searchParams.get("mode") || "chat";
+  const title = request.nextUrl.searchParams.get("title") || "Primary";
+  if (title.length > 80) return NextResponse.json({error:"Invalid profile title"},{status:400});
   if (!validMode(mode)) return NextResponse.json({ error: "Invalid conversation mode." }, { status: 400 });
 
-  const [resumeResult, conversationResult] = await Promise.all([
-    context.supabase.from("user_resumes").select("title, content, updated_at").eq("user_id", context.user.id).eq("title", "Primary").maybeSingle(),
+  const [resumeResult, conversationResult, profiles] = await Promise.all([
+    context.supabase.from("user_resumes").select("title, content, updated_at").eq("user_id", context.user.id).eq("title", title).maybeSingle(),
     context.supabase.from("job_hunter_conversations").select("messages, updated_at").eq("user_id", context.user.id).eq("mode", mode).maybeSingle(),
+    context.supabase.from("user_resumes").select("title").eq("user_id",context.user.id).order("title").limit(100),
   ]);
-  if (resumeResult.error || conversationResult.error) return NextResponse.json({ error: "Career data is unavailable. Review and apply the career data migration." }, { status: 503 });
-  return NextResponse.json({ resumeText: resumeResult.data?.content || "", messages: Array.isArray(conversationResult.data?.messages) ? conversationResult.data.messages : [] });
+  if (resumeResult.error || conversationResult.error || profiles.error) return NextResponse.json({ error: "Career data is unavailable. Review and apply the career data migration." }, { status: 503 });
+  return NextResponse.json({ profiles: profiles.data || [], resumeText: resumeResult.data?.content || "", messages: Array.isArray(conversationResult.data?.messages) ? conversationResult.data.messages : [] });
 }
 
 export async function PUT(request: NextRequest) {
@@ -36,13 +39,15 @@ export async function PUT(request: NextRequest) {
   try {
     const raw = await request.text();
     if (raw.length > 100000) return NextResponse.json({ error: "Career data update is too large." }, { status: 413 });
-    const body = JSON.parse(raw) as { resumeText?: unknown; mode?: unknown; messages?: unknown };
+    const body = JSON.parse(raw) as { resumeText?: unknown; title?: unknown; mode?: unknown; messages?: unknown };
     const mode = typeof body.mode === "string" ? body.mode : "chat";
     if (!validMode(mode)) return NextResponse.json({ error: "Invalid conversation mode." }, { status: 400 });
 
     if (body.resumeText !== undefined) {
+      const title = body.title === undefined ? "Primary" : body.title;
+      if (typeof title !== "string" || !title.trim() || title.length > 80) return NextResponse.json({error:"Invalid profile title"},{status:400});
       if (typeof body.resumeText !== "string" || body.resumeText.length > 90000) return NextResponse.json({ error: "Resume text is invalid or too large." }, { status: 400 });
-      const { error } = await context.supabase.from("user_resumes").upsert({ user_id: context.user.id, title: "Primary", content: body.resumeText, updated_at: new Date().toISOString() }, { onConflict: "user_id,title" });
+      const { error } = await context.supabase.from("user_resumes").upsert({ user_id: context.user.id, title: title.trim(), content: body.resumeText, updated_at: new Date().toISOString() }, { onConflict: "user_id,title" });
       if (error) return NextResponse.json({ error: "Could not save the resume profile." }, { status: 503 });
     }
 
