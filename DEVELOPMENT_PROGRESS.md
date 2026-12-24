@@ -55,3 +55,17 @@ Status: phased development in progress. This file tracks the supplied product br
 - The migrations have been applied to staging and RLS/grants/function privileges were checked. Cross-account access, real provider requests, browser exports, and Razorpay test lifecycle have not been exercised.
 - `npm run test:security`: passed four mock-based payment and subscription security tests.
 - No production migrations, payments, or deployments were run. The Preview deployment is not yet started.
+
+## December 24 continuation
+
+Implemented account-owned career workspace records, named resume profile selection and saving, and account-based matching. Removed automatic shared-browser resume loading from Studio; explicit import remains. Added migration 006 and two validation tests. No production changes, deployments or transactions. Current run: six unit tests passed (four inherited payment tests and two new record validation tests). Dependency installation failed in offline mode (uncached package); online attempt did not establish a usable dependency tree. Lint and build could not start because eslint and next were unavailable. Previous validation above is historical, not verification of this revision. See docs/continuation.md for release blockers.
+
+## Offline workspace implementation
+
+Added WorkspaceTools.tsx, workspace-tools.ts and four unit tests; integrated builder, scored practice, tracker insights and saved search execution into existing tabs. Existing account-owned profile/record APIs and migrations are reused; no new schema required for these changes. No new dependency, payment change, deployment or database operation. Node 22.16.0 ran all ten tests successfully; TypeScript transpile syntax checks on three changed source files returned zero diagnostics. Full type checking, ESLint, production build and browser/integration tests remain pending because project dependencies are unavailable. AI score is subjective practice feedback, not a validated hiring assessment. See FEATURE_STATUS.md for remaining gaps.
+
+## Subsequent continuation
+Added migration 007, history API, monthly activity panel, history aggregation test, and read-only account context for career assistant. No pricing/payment changes. 11/11 Node tests passed. Offline npm install failed ENOTCACHED; online install did not yield a usable dependency tree. ESLint and Next build could not start; global TypeScript check failed on missing dependency types. Node 22.16.0 is also below pdf2json's declared minimum 22.23.2. No staging credentials or browser runtime verification established; no database changes, deployment or payments performed. This is a partial release, not production-ready.
+
+## Development branch integration, December 24
+Compared continuation files to e27deee. Added calendar export, offer annualization, funnel, editable drafts, session averages, visible-tab alerts, optional ranking, listing disclosures and account summary opt-in. No new dependencies. Node 24.24.0, npm ci, 14 unit tests, TypeScript after Next type generation, lint and production build passed with temporary public Supabase configuration. Apply 006 then 007 once in isolated staging after confirming 001–005. Verify two accounts, payment sandbox, live providers, exports and notification permissions before release. No production changes.

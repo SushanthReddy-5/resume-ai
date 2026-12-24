@@ -60,3 +60,41 @@ Status reflects the local implementation as of this phase. “Implemented” mea
 ## Core assistant integration
 
 **Partially implemented.** The assistant can perform natural-language job discovery, show and save real provider listings, load saved interview/offer context, and use persisted conversation history. It does not yet infer and execute every platform intent from free-form chat or connect to all data/features.
+
+## December 24 continuation (current changes; supersedes relevant entries above)
+
+- 6: Partial — manually maintained saved-search records; no automatic search execution or alerts.
+- 18: Partial — named resume profiles can be saved and loaded in Studio using existing migration 002; matching uses Primary only. No profile deletion or end-to-end verification yet.
+- 24: Partial — searchable personal question records, manually entered; no verified generated bank.
+- 32, 33, 34, 37: Partial — account-scoped goal, milestone, certification-plan and progress records with completion tracking. Certification details are user-entered, not independently verified. Migration 006 and integration tests pending.
+- 7: Matching now reads the account's Primary resume rather than automatically reading shared browser storage. Explicit legacy import remains.
+- All other entries retain their prior status; none are newly certified complete. Existing implementation claims above are inherited, not independently verified in this run.
+
+## Latest offline implementation
+
+The following changes supersede only the affected entries; all other feature statuses above remain unchanged. No feature is certified production-ready.
+
+- 6: Partial — saved role/location searches now execute against the existing provider API on demand; no automatic alerts or proactive feed.
+- 13, 17: Partial — structured section editor, live preview, editable DOCX and browser print-to-PDF; saves flattened text to named account profiles. Structured reload, multiple templates and browser export verification remain pending.
+- 19–23, 25: Partial — interactive AI question generation, answer capture, validated 0–100 AI feedback and account progress record. No timed session, objective quiz grading or aggregate scoring dashboard.
+- 27: Partial — month-filtered interview/follow-up agenda; no calendar grid or invitations.
+- 29: Partial — status distribution visualization; no historical conversion or trends.
+- 31: Partial — side-by-side recorded offer terms table; no normalized currency/compensation fields.
+- 37: Partial — scored practice records are saved to the existing progress journal.
+
+All 37 entries remain covered by this ledger. Automated alerts, verified salary/certification data, universal assistant orchestration, structured resume reload, background reminders and remaining prior gaps are not complete.
+
+## Subsequent continuation
+- 29, 30: Partial — migration 007 records status transitions atomically and account-scoped history API and monthly activity table display real events. No historical backfill, conversion cohort analysis or note revision history. Migration not applied or tested against staging.
+- Core assistant: Partial — read-only account context from primary resume, career records and tracked applications is now supplied to non-search AI requests. No autonomous mutation or universal intent execution; live AI behavior and privacy review remain pending.
+- All other statuses remain as above, including unfinished background alerts and verified salary/certification integrations.
+
+## December 24 development branch revision (supersedes earlier snapshots)
+
+Local checks cover compilation and pure logic. All 37 workflows still require signed-in staging acceptance.
+- 1–6: Provider filters, global discovery and company grouping remain coverage-dependent. Bookmarks require tracker RLS. Saved searches now support visible-tab, session-only 30-minute checks with opt-in AI ranking of five results. No background worker or email.
+- 7–12: Match-based readiness review and missing-skill prompts added. ATS, path and gap guidance still require model validation. Saved searches link to listing pay and count disclosures. No independent market benchmark or FX conversion.
+- 13–18: Section editor, preview, draft save/reopen, named text profiles, DOCX and browser print to PDF. Tailoring, letters and outreach retain existing AI flows. Verify files in Word and print preview.
+- 19–25: Interactive role, behavioral and assessment practice with answer capture, validated feedback and session averages. Progress journal requires 006. Personal question bank remains manual. No standardized scoring.
+- 26–31: Monthly agenda, calendar exports with alarms, current distribution, status history and distinct application funnel. History starts at 007. Notes and offer terms persist. Monthly/annual comparison inputs are session-only.
+- 32–37: Goal, milestone, certification source links and journals are user-maintained. No independent issuer verification. LinkedIn and networking rely on AI. Studio context can include account summaries by consent. Free-form commands do not execute arbitrary writes.
