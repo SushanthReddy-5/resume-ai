@@ -8,7 +8,18 @@ type Message = {
   content: string;
 };
 
-type DiscoveredJob = { id: string; title: string; company: string; location: string; url: string; source: string; description: string; jobType: string; salary: string; remote: boolean };
+type DiscoveredJob = {
+  id: string;
+  title: string;
+  company: string;
+  location: string;
+  url: string;
+  source: string;
+  description: string;
+  jobType: string;
+  salary: string;
+  remote: boolean;
+};
 
 const groups = {
   assistant: {
@@ -71,28 +82,35 @@ const examples: Record<string, string> = {
   linkedin: "Improve my LinkedIn headline and About section.",
   salary: "Explain salary expectations for my role and location.",
   negotiation: "Help me negotiate a job offer professionally.",
-  "interview-simulator": "Start an interview for my target role. Ask one question at a time and wait for my answer.",
-  "technical-prep": "Prepare profession-specific interview questions for my target role.",
-  "behavioral-prep": "Help me prepare for common HR and behavioral interview questions.",
-  assessment: "Create a short practice quiz for my target profession and explain answers after I respond.",
-  "interview-feedback": "Give feedback on this interview answer and suggest a clearer truthful structure.",
-  certification: "Suggest relevant certifications for my profession and country, and distinguish verified details from estimates.",
+  "interview-simulator":
+    "Start an interview for my target role. Ask one question at a time and wait for my answer.",
+  "technical-prep":
+    "Prepare profession-specific interview questions for my target role.",
+  "behavioral-prep":
+    "Help me prepare for common HR and behavioral interview questions.",
+  assessment:
+    "Create a short practice quiz for my target profession and explain answers after I respond.",
+  "interview-feedback":
+    "Give feedback on this interview answer and suggest a clearer truthful structure.",
+  certification:
+    "Suggest relevant certifications for my profession and country, and distinguish verified details from estimates.",
   goals: "Help me set measurable career goals for the next six months.",
-  progress: "Help me review my career development progress and decide a practical next step.",
+  progress:
+    "Help me review my career development progress and decide a practical next step.",
   networking: "Draft a concise networking message for my career context.",
-  "offer-compare": "Compare these job offers using only the details I provide and identify missing information.",
+  "offer-compare":
+    "Compare these job offers using only the details I provide and identify missing information.",
 };
 
-export default function CareerStudio({
-  mode,
-}: {
-  mode: StudioMode;
-}) {
+export default function CareerStudio({ mode }: { mode: StudioMode }) {
   const group = groups[mode];
 
+  const [includeAccount, setIncludeAccount] = useState(false);
   const [action, setAction] = useState(group.tools[0][0]);
   const [message, setMessage] = useState("");
   const [resume, setResume] = useState("");
+  const [profileTitle, setProfileTitle] = useState("Primary");
+  const [profiles, setProfiles] = useState<string[]>([]);
   const [jobDescription, setJobDescription] = useState("");
   const [messages, setMessages] = useState<Message[]>([]);
   const [busy, setBusy] = useState(false);
@@ -104,49 +122,97 @@ export default function CareerStudio({
 
   useEffect(() => {
     let cancelled = false;
-    fetch(`/api/job-hunter/context?mode=${encodeURIComponent(action)}`, { cache: "no-store" })
-      .then(async response => {
+    fetch(`/api/job-hunter/context?mode=${encodeURIComponent(action)}`, {
+      cache: "no-store",
+    })
+      .then(async (response) => {
         const data = await response.json();
-        if (!response.ok) throw new Error(data.error || "Could not load saved career data.");
+        if (!response.ok)
+          throw new Error(data.error || "Could not load saved career data.");
         if (!cancelled) {
+          setProfileTitle("Primary");
+          setProfiles(
+            Array.isArray(data.profiles)
+              ? data.profiles.map((p: { title: string }) => p.title)
+              : [],
+          );
           if (typeof data.resumeText === "string") setResume(data.resumeText);
           setMessages(Array.isArray(data.messages) ? data.messages : []);
           setError("");
         }
         if (action === "offer-compare" || action.startsWith("interview")) {
-          const trackerResponse = await fetch("/api/job-hunter/applications", { cache: "no-store" });
+          const trackerResponse = await fetch("/api/job-hunter/applications", {
+            cache: "no-store",
+          });
           const trackerData = await trackerResponse.json();
           if (trackerResponse.ok && !cancelled) {
-            const applications = Array.isArray(trackerData.applications) ? trackerData.applications : [];
-            const relevant = action === "offer-compare"
-              ? applications.filter((item: { status?: string }) => item.status === "Offer")
-              : applications.filter((item: { status?: string }) => item.status === "Interview");
-            setJobDescription(relevant.map((item: DiscoveredJob & { status: string; offerDetails?: string; interviewAt?: string }) =>
+            const applications = Array.isArray(trackerData.applications)
+              ? trackerData.applications
+              : [];
+            const relevant =
               action === "offer-compare"
-                ? `${item.company} — ${item.title}\nOffer details: ${item.offerDetails || "No offer terms recorded"}\nLocation: ${item.location}`
-                : `${item.company} — ${item.title}\nInterview: ${item.interviewAt || "No date recorded"}\nJob description: ${item.description}`
-            ).join("\n\n"));
+                ? applications.filter(
+                    (item: { status?: string }) => item.status === "Offer",
+                  )
+                : applications.filter(
+                    (item: { status?: string }) => item.status === "Interview",
+                  );
+            setJobDescription(
+              relevant
+                .map(
+                  (
+                    item: DiscoveredJob & {
+                      status: string;
+                      offerDetails?: string;
+                      interviewAt?: string;
+                    },
+                  ) =>
+                    action === "offer-compare"
+                      ? `${item.company} — ${item.title}\nOffer details: ${item.offerDetails || "No offer terms recorded"}\nLocation: ${item.location}`
+                      : `${item.company} — ${item.title}\nInterview: ${item.interviewAt || "No date recorded"}\nJob description: ${item.description}`,
+                )
+                .join("\n\n"),
+            );
           }
         }
       })
-      .catch(err => { if (!cancelled) setError(err instanceof Error ? err.message : "Saved career data is unavailable."); });
-    return () => { cancelled = true; };
+      .catch((err) => {
+        if (!cancelled)
+          setError(
+            err instanceof Error
+              ? err.message
+              : "Saved career data is unavailable.",
+          );
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [action]);
 
   async function saveResumeProfile(content: string) {
     const response = await fetch("/api/job-hunter/context", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ resumeText: content }),
+      body: JSON.stringify({ resumeText: content, title: profileTitle }),
     });
     const data = await response.json();
-    if (!response.ok) throw new Error(data.error || "Could not save resume profile.");
+    if (!response.ok)
+      throw new Error(data.error || "Could not save resume profile.");
+    setProfiles((old) => Array.from(new Set([...old, profileTitle.trim()])));
   }
 
   async function importBrowserResume() {
     const content = localStorage.getItem("resumeai_resume_text") || "";
-    if (!content.trim()) { setError("No browser-saved resume text was found."); return; }
-    if (!window.confirm("Save the resume text stored in this browser to your signed-in account?")) return;
+    if (!content.trim()) {
+      setError("No browser-saved resume text was found.");
+      return;
+    }
+    if (
+      !window.confirm(
+        "Save the resume text stored in this browser to your signed-in account?",
+      )
+    )
+      return;
     try {
       await saveResumeProfile(content);
       setResume(content);
@@ -165,7 +231,7 @@ export default function CareerStudio({
     setError("");
     setMessage("");
 
-    setMessages(previous => [
+    setMessages((previous) => [
       ...previous,
       { role: "user", content: request },
     ]);
@@ -177,6 +243,7 @@ export default function CareerStudio({
         body: JSON.stringify({
           action,
           message: request,
+          includeAccount,
           resumeText: resume,
           jobDescription,
           history: messages.slice(-10),
@@ -192,21 +259,33 @@ export default function CareerStudio({
       let answer = typeof data.answer === "string" ? data.answer : "";
       if (action === "search") {
         const requirements = data.requirements;
-        if (!requirements?.role) throw new Error(requirements?.clarification || "Specify a job role to search.");
+        if (!requirements?.role)
+          throw new Error(
+            requirements?.clarification || "Specify a job role to search.",
+          );
         const params = new URLSearchParams({
           role: String(requirements.role),
           location: String(requirements.location || ""),
           type: String(requirements.workplace || "all"),
-          employment: String(requirements.employmentType || "").toLowerCase().replace(/[ -]/g, "_"),
+          employment: String(requirements.employmentType || "")
+            .toLowerCase()
+            .replace(/[ -]/g, "_"),
           experience: String(requirements.experience || ""),
           salaryMin: String(requirements.salaryMin || ""),
           salaryMax: String(requirements.salaryMax || ""),
         });
         setSearchEndpoint(params.toString());
-        const jobsResponse = await fetch(`/api/jobs/search?${params}`, { cache: "no-store" });
+        const jobsResponse = await fetch(`/api/jobs/search?${params}`, {
+          cache: "no-store",
+        });
         const jobsData = await jobsResponse.json();
-        if (!jobsResponse.ok) throw new Error(jobsData.error || "Job search failed.");
-        const validJobs = Array.isArray(jobsData.jobs) ? jobsData.jobs.filter((job: DiscoveredJob) => Boolean(job.url && job.title)) : [];
+        if (!jobsResponse.ok)
+          throw new Error(jobsData.error || "Job search failed.");
+        const validJobs = Array.isArray(jobsData.jobs)
+          ? jobsData.jobs.filter((job: DiscoveredJob) =>
+              Boolean(job.url && job.title),
+            )
+          : [];
         setSearchResults(validJobs);
         setSearchPage(1);
         setSearchTotal(Number(jobsData.total) || validJobs.length);
@@ -226,11 +305,12 @@ export default function CareerStudio({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ mode: action, messages: completed }),
       });
-      if (!saveResponse.ok) setError("Response received, but conversation history could not be saved.");
+      if (!saveResponse.ok)
+        setError(
+          "Response received, but conversation history could not be saved.",
+        );
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Request failed."
-      );
+      setError(err instanceof Error ? err.message : "Request failed.");
       setMessage(request);
     } finally {
       setBusy(false);
@@ -253,20 +333,46 @@ export default function CareerStudio({
   }
 
   function escapeXml(value: string) {
-    return value.replace(/[<>&"']/g, character => ({
-      "<": "&lt;", ">": "&gt;", "&": "&amp;", '"': "&quot;", "'": "&apos;",
-    })[character] || character);
+    return value.replace(
+      /[<>&"']/g,
+      (character) =>
+        ({
+          "<": "&lt;",
+          ">": "&gt;",
+          "&": "&amp;",
+          '"': "&quot;",
+          "'": "&apos;",
+        })[character] || character,
+    );
   }
 
   async function downloadDocx(content: string) {
     const zip = new JSZip();
-    const paragraphs = content.replace(/\r/g, "").split("\n").map(line =>
-      `<w:p><w:r><w:t xml:space="preserve">${escapeXml(line)}</w:t></w:r></w:p>`
-    ).join("");
-    zip.file("[Content_Types].xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`);
-    zip.file("_rels/.rels", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`);
-    zip.file("word/document.xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${paragraphs}<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr></w:body></w:document>`);
-    const blob = await zip.generateAsync({ type: "blob", mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" });
+    const paragraphs = content
+      .replace(/\r/g, "")
+      .split("\n")
+      .map(
+        (line) =>
+          `<w:p><w:r><w:t xml:space="preserve">${escapeXml(line)}</w:t></w:r></w:p>`,
+      )
+      .join("");
+    zip.file(
+      "[Content_Types].xml",
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`,
+    );
+    zip.file(
+      "_rels/.rels",
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`,
+    );
+    zip.file(
+      "word/document.xml",
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${paragraphs}<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr></w:body></w:document>`,
+    );
+    const blob = await zip.generateAsync({
+      type: "blob",
+      mimeType:
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    });
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement("a");
     anchor.href = url;
@@ -281,8 +387,13 @@ export default function CareerStudio({
       setError("Allow pop-ups to print or save this document as PDF.");
       return;
     }
-    const safeContent = content.replace(/[&<>]/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[char] || char);
-    popup.document.write(`<!doctype html><html><head><title>ResumeAI ${action}</title><style>body{font:11pt/1.55 Arial,sans-serif;color:#172033;max-width:800px;margin:48px auto;white-space:pre-wrap} @page{margin:20mm}</style></head><body>${safeContent}</body></html>`);
+    const safeContent = content.replace(
+      /[&<>]/g,
+      (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[char] || char,
+    );
+    popup.document.write(
+      `<!doctype html><html><head><title>ResumeAI ${action}</title><style>body{font:11pt/1.55 Arial,sans-serif;color:#172033;max-width:800px;margin:48px auto;white-space:pre-wrap} @page{margin:20mm}</style></head><body>${safeContent}</body></html>`,
+    );
     popup.document.close();
     popup.focus();
     popup.print();
@@ -324,31 +435,84 @@ export default function CareerStudio({
         ))}
       </div>
 
+      <label className="block text-sm text-slate-300">
+        <input
+          type="checkbox"
+          checked={includeAccount}
+          onChange={(e) => setIncludeAccount(e.target.checked)}
+        />{" "}
+        Include recent career record titles and application summaries with AI
+        requests. Offer comparison includes recorded terms. Resume and job text
+        are sent separately.
+      </label>
       <details className="rounded-xl border border-white/10 bg-[#111827] p-5">
         <summary className="cursor-pointer font-semibold">
           Personalize with resume and job details
         </summary>
 
         <div className="mt-4 space-y-3">
+          <label className="block">
+            Resume profile name
+            <input
+              className={inputStyle}
+              maxLength={80}
+              value={profileTitle}
+              onChange={(e) => setProfileTitle(e.target.value)}
+            />
+          </label>
+          <label className="block">
+            Load saved profile
+            <select
+              className={inputStyle}
+              value=""
+              onChange={async (e) => {
+                const title = e.target.value;
+                if (!title) return;
+                try {
+                  const r = await fetch(
+                    `/api/job-hunter/context?title=${encodeURIComponent(title)}`,
+                  );
+                  const d = await r.json();
+                  if (!r.ok) throw Error(d.error);
+                  setProfileTitle(title);
+                  setResume(d.resumeText);
+                } catch (err) {
+                  setError(String(err));
+                }
+              }}
+            >
+              <option value="">Choose profile</option>
+              {profiles.map((p) => (
+                <option key={p}>{p}</option>
+              ))}
+            </select>
+          </label>
           <button
-            onClick={() =>
-              setResume(localStorage.getItem("resumeai_resume_text") || "")
-            }
-            className="rounded-lg bg-blue-500/15 text-blue-300 px-4 py-2 text-sm"
+            onClick={importBrowserResume}
+            className="ml-2 rounded-lg border border-white/10 px-4 py-2 text-sm"
           >
-            Load Previously Analyzed Resume
-          </button>
-
-          <button onClick={importBrowserResume} className="ml-2 rounded-lg border border-white/10 px-4 py-2 text-sm">
             Import browser resume to account
           </button>
-          <button onClick={() => void saveResumeProfile(resume).then(() => setError("")).catch(err => setError(err instanceof Error ? err.message : "Could not save resume."))} className="ml-2 rounded-lg border border-white/10 px-4 py-2 text-sm">
+          <button
+            onClick={() =>
+              void saveResumeProfile(resume)
+                .then(() => setError(""))
+                .catch((err) =>
+                  setError(
+                    err instanceof Error
+                      ? err.message
+                      : "Could not save resume.",
+                  ),
+                )
+            }
+            className="ml-2 rounded-lg border border-white/10 px-4 py-2 text-sm"
+          >
             Save resume profile
           </button>
 
           <textarea
             value={resume}
-            onChange={e => setResume(e.target.value)}
+            onChange={(e) => setResume(e.target.value)}
             placeholder="Paste your resume here"
             rows={5}
             className={inputStyle}
@@ -356,7 +520,7 @@ export default function CareerStudio({
 
           <textarea
             value={jobDescription}
-            onChange={e => setJobDescription(e.target.value)}
+            onChange={(e) => setJobDescription(e.target.value)}
             placeholder="Target job description, if applicable"
             rows={5}
             className={inputStyle}
@@ -405,14 +569,20 @@ export default function CareerStudio({
 
               {item.role === "assistant" && (
                 <div className="flex gap-4 mt-4 text-sm text-blue-400">
-                  <button onClick={() => navigator.clipboard.writeText(item.content)}>
+                  <button
+                    onClick={() => navigator.clipboard.writeText(item.content)}
+                  >
                     Copy
                   </button>
                   <button onClick={() => download(item.content)}>
                     Download TXT
                   </button>
-                  <button onClick={() => printToPdf(item.content)}>Print / Save PDF</button>
-                  <button onClick={() => void downloadDocx(item.content)}>Download DOCX</button>
+                  <button onClick={() => printToPdf(item.content)}>
+                    Print / Save PDF
+                  </button>
+                  <button onClick={() => void downloadDocx(item.content)}>
+                    Download DOCX
+                  </button>
                 </div>
               )}
             </div>
@@ -426,47 +596,102 @@ export default function CareerStudio({
         </div>
         {action === "search" && searchResults.length > 0 && (
           <div className="mt-6 space-y-3">
-            {searchResults.map(job => (
-              <article key={job.id} className="rounded-xl border border-white/10 bg-[#080b14] p-4">
+            {searchResults.map((job) => (
+              <article
+                key={job.id}
+                className="rounded-xl border border-white/10 bg-[#080b14] p-4"
+              >
                 <h4 className="font-semibold">{job.title}</h4>
-                <p className="mt-1 text-sm text-blue-300">{job.company || "Company not specified"}</p>
-                <p className="mt-1 text-xs text-gray-400">{job.location} · {job.source}</p>
+                <p className="mt-1 text-sm text-blue-300">
+                  {job.company || "Company not specified"}
+                </p>
+                <p className="mt-1 text-xs text-gray-400">
+                  {job.location} · {job.source}
+                </p>
                 <div className="mt-3 flex gap-3 text-sm">
-                  <a href={job.url} target="_blank" rel="noopener noreferrer" className="text-blue-300">View listing</a>
-                  <button onClick={() => void fetch("/api/job-hunter/applications", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ job, status: "Saved" }) }).then(async response => { const data = await response.json(); if (!response.ok) throw new Error(data.error || "Could not save job."); setError(""); }).catch(err => setError(err instanceof Error ? err.message : "Could not save job."))} className="text-emerald-300">Save job</button>
+                  <a
+                    href={job.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-blue-300"
+                  >
+                    View listing
+                  </a>
+                  <button
+                    onClick={() =>
+                      void fetch("/api/job-hunter/applications", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ job, status: "Saved" }),
+                      })
+                        .then(async (response) => {
+                          const data = await response.json();
+                          if (!response.ok)
+                            throw new Error(
+                              data.error || "Could not save job.",
+                            );
+                          setError("");
+                        })
+                        .catch((err) =>
+                          setError(
+                            err instanceof Error
+                              ? err.message
+                              : "Could not save job.",
+                          ),
+                        )
+                    }
+                    className="text-emerald-300"
+                  >
+                    Save job
+                  </button>
                 </div>
               </article>
             ))}
           </div>
         )}
         {action === "search" && searchResults.length < searchTotal && (
-          <button onClick={() => {
-            const nextPage = searchPage + 1;
-            const params = new URLSearchParams(searchEndpoint);
-            params.set("page", String(nextPage));
-            void fetch(`/api/jobs/search?${params}`, { cache: "no-store" }).then(async response => {
-              const data = await response.json();
-              if (!response.ok) throw new Error(data.error || "Could not load more jobs.");
-              setSearchResults(current => [...current, ...(Array.isArray(data.jobs) ? data.jobs : [])]);
-              setSearchPage(nextPage);
-            }).catch(err => setError(err instanceof Error ? err.message : "Could not load more jobs."));
-          }} className="mt-4 rounded-lg border border-white/10 px-4 py-2 text-sm">Load more listings</button>
+          <button
+            onClick={() => {
+              const nextPage = searchPage + 1;
+              const params = new URLSearchParams(searchEndpoint);
+              params.set("page", String(nextPage));
+              void fetch(`/api/jobs/search?${params}`, { cache: "no-store" })
+                .then(async (response) => {
+                  const data = await response.json();
+                  if (!response.ok)
+                    throw new Error(data.error || "Could not load more jobs.");
+                  setSearchResults((current) => [
+                    ...current,
+                    ...(Array.isArray(data.jobs) ? data.jobs : []),
+                  ]);
+                  setSearchPage(nextPage);
+                })
+                .catch((err) =>
+                  setError(
+                    err instanceof Error
+                      ? err.message
+                      : "Could not load more jobs.",
+                  ),
+                );
+            }}
+            className="mt-4 rounded-lg border border-white/10 px-4 py-2 text-sm"
+          >
+            Load more listings
+          </button>
         )}
       </div>
 
       {error && (
-        <p className="rounded-xl bg-red-500/10 p-4 text-red-300">
-          {error}
-        </p>
+        <p className="rounded-xl bg-red-500/10 p-4 text-red-300">{error}</p>
       )}
 
       <textarea
         value={message}
-        onChange={e => setMessage(e.target.value)}
+        onChange={(e) => setMessage(e.target.value)}
         placeholder={examples[action]}
         rows={3}
         className={inputStyle}
-        onKeyDown={e => {
+        onKeyDown={(e) => {
           if (e.key === "Enter" && !e.shiftKey) {
             e.preventDefault();
             submit();
@@ -480,7 +705,11 @@ export default function CareerStudio({
           onClick={() => {
             setMessages([]);
             setError("");
-            void fetch("/api/job-hunter/context", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mode: action, messages: [] }) });
+            void fetch("/api/job-hunter/context", {
+              method: "PUT",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ mode: action, messages: [] }),
+            });
           }}
           className="rounded-lg border border-white/10 px-5 py-3"
         >
