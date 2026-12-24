@@ -3,6 +3,9 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { ResumeBuilder, InterviewPractice, TrackerInsights, SavedSearchChecks } from "./components/WorkspaceTools";
+import HistoryPanel from "./components/HistoryPanel";
+import CareerRecords from "./components/CareerRecords";
 import CareerStudio from "./components/CareerStudio";
 
 type Job = {
@@ -289,12 +292,6 @@ export default function JobHunterPage() {
   }
 
   async function matchJobs() {
-    const resumeText = localStorage.getItem("resumeai_resume_text");
-
-    if (!resumeText?.trim()) {
-      setError("Analyze your resume on the homepage first.");
-      return;
-    }
 
     if (!jobs.length) {
       setError("Search for jobs first.");
@@ -305,6 +302,10 @@ export default function JobHunterPage() {
     setError("");
 
     try {
+      const profile = await fetch("/api/job-hunter/context", {cache:"no-store"});
+      const context = await profile.json();
+      if (!profile.ok || !context.resumeText?.trim()) throw new Error("Save a Primary resume in Application Studio first.");
+      const resumeText = context.resumeText;
       const response = await fetch("/api/jobs/match", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -469,7 +470,7 @@ export default function JobHunterPage() {
             ["tracker", "Application Tracker"],
           ] as const).map(([tab, label]) => (
             <button
-              key={tab}
+              key={tab} aria-pressed={activeTab===tab}
               onClick={() => {
                 setActiveTab(tab);
                 setError("");
@@ -492,6 +493,13 @@ export default function JobHunterPage() {
           <CareerStudio key={activeTab} mode={activeTab} />
         )}
 
+
+        {activeTab === "development" && <CareerRecords />}
+        {activeTab === "application" && <ResumeBuilder />}
+        {activeTab === "interview" && <InterviewPractice />}
+        {activeTab === "tracker" && <TrackerInsights items={tracked} />}
+        {activeTab === "tracker" && <HistoryPanel key={JSON.stringify(tracked.map(x=>[x.recordId,x.status]))} />}
+        {activeTab === "search" && <SavedSearchChecks />}
 
         {error && (
           <div className="rounded-lg border border-red-500/20 bg-red-500/10 p-4 text-red-300 mb-6">
@@ -737,6 +745,7 @@ export default function JobHunterPage() {
                         </span>
                       </div>
 
+                      {typeof job.matchScore==="number" && <details className="my-3 rounded-xl border border-slate-700 p-3"><summary className="cursor-pointer">Application readiness review</summary><p>Check each requirement against your actual experience. These signals do not predict hiring decisions.</p><p>{job.matchedSkills?.length||0} matching skills identified · {job.missingSkills?.length||0} skills to verify</p>{job.missingSkills?.map((skill,i)=><p key={i}>Review {skill} — add supporting evidence only if accurate, or plan practice.</p>)}</details>}
                       {job.matchReason && (
                         <div className="mt-4 rounded-lg border border-white/10 bg-[#080b14] p-4">
                           <p className="text-sm font-semibold text-white">
